@@ -617,8 +617,11 @@ function App() {
           <AdminView
             user={user}
             stations={stations}
+            boards={boards}
             saveStation={saveStation}
             deleteStation={deleteStation}
+            saveBoard={saveBoard}
+            deleteBoard={deleteBoard}
             reorderStations={reorderStations}
             exportConfiguration={exportConfiguration}
             exportSqlConfiguration={exportSqlConfiguration}
@@ -1347,8 +1350,11 @@ function OAuthCallbackView() {
 function AdminView({
   user,
   stations,
+  boards,
   saveStation,
   deleteStation,
+  saveBoard,
+  deleteBoard,
   reorderStations,
   exportConfiguration,
   exportSqlConfiguration,
@@ -1405,6 +1411,8 @@ function AdminView({
     try {
       await saveStation(editing);
       setEditing(createEmptyStation());
+    } catch (error) {
+      notify(error.message);
     } finally {
       setSaving(false);
     }
@@ -1493,7 +1501,7 @@ function AdminView({
       <div className="results-header">
         <div>
           <h1>管理后台</h1>
-          <p>新增、编辑、删除中转站。所有改动写入 MySQL 的 stations 表。</p>
+          <p>管理板块与站点，新增、编辑、删除。所有改动写入 MySQL。</p>
         </div>
         <div className="admin-header-actions">
           <input
@@ -1574,9 +1582,11 @@ function AdminView({
         </div>
       </div>
 
+      <BoardManager boards={boards} saveBoard={saveBoard} deleteBoard={deleteBoard} notify={notify} />
+
       <div className="admin-grid">
         <form className="admin-form panel-card" onSubmit={submit}>
-          <h2>{stations.some((item) => item.id === editing.id) ? "编辑中转站" : "新增中转站"}</h2>
+          <h2>{stations.some((item) => item.id === editing.id) ? "编辑站点" : "新增站点"}</h2>
           <AdminInput label="名称" value={editing.name} onChange={(value) => setEditing({ ...editing, name: value })} required />
           <AdminInput label="直达链接" value={editing.url} onChange={(value) => setEditing({ ...editing, url: value })} required />
           <AdminInput
@@ -1592,15 +1602,21 @@ function AdminView({
           <AdminInput label="一句话描述" value={editing.tagline} onChange={(value) => setEditing({ ...editing, tagline: value })} />
           <AdminTextarea label="详情描述" value={editing.description} onChange={(value) => setEditing({ ...editing, description: value })} />
           <div className="admin-form-row">
+            <AdminSelect
+              label="所属板块"
+              value={editing.boardSlug || "relay"}
+              options={boards.map((board) => ({ value: board.slug, label: board.name }))}
+              onChange={(value) => setEditing({ ...editing, boardSlug: value })}
+            />
             <AdminInput label="分类" value={editing.category} onChange={(value) => setEditing({ ...editing, category: value })} />
+          </div>
+          <div className="admin-form-row">
             <AdminSelect
               label="区域"
               value={editing.region}
               options={["Global", "China"]}
               onChange={(value) => setEditing({ ...editing, region: value })}
             />
-          </div>
-          <div className="admin-form-row">
             <label>
               状态
               <select value={editing.status} onChange={(event) => setEditing({ ...editing, status: event.target.value })}>
@@ -1690,7 +1706,7 @@ function AdminView({
                 </button>
                 <div className="admin-row-main">
                   <strong>{station.name}</strong>
-                  <span>{station.category} · {station.url}</span>
+                  <span>{station.boardName || station.boardSlug} · {station.category} · {station.url}</span>
                 </div>
                 <div className="admin-actions">
                   <button className="icon-button" onClick={() => setEditing(station)} aria-label="编辑">
@@ -1703,6 +1719,117 @@ function AdminView({
               </div>
             ))}
           </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function BoardManager({ boards, saveBoard, deleteBoard, notify }) {
+  const emptyBoard = { slug: "", name: "", description: "", icon: "LayoutGrid", kind: "directory" };
+  const [editing, setEditing] = useState(emptyBoard);
+  const [saving, setSaving] = useState(false);
+  const editingExists = boards.some((board) => board.slug === editing.slug);
+
+  async function submit(event) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await saveBoard(editing);
+      setEditing(emptyBoard);
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeBoard(board) {
+    if (!window.confirm(`确定删除板块「${board.name}」？`)) return;
+    try {
+      await deleteBoard(board.slug);
+    } catch (error) {
+      notify(error.message);
+    }
+  }
+
+  return (
+    <section className="panel-card board-manager">
+      <div className="board-manager-header">
+        <h2>板块管理</h2>
+        <p>站点按板块组织。新增板块后即可在站点表单中选择；删除板块前需要先清空其中的站点。</p>
+      </div>
+      <div className="board-manager-grid">
+        <form className="admin-form" onSubmit={submit}>
+          <div className="admin-form-row">
+            <AdminInput label="板块名称" value={editing.name} onChange={(value) => setEditing({ ...editing, name: value })} required />
+            <AdminInput
+              label="板块标识（小写字母/数字/中划线）"
+              value={editing.slug}
+              onChange={(value) => setEditing({ ...editing, slug: value.toLowerCase() })}
+              required
+              disabled={editingExists}
+            />
+          </div>
+          <AdminInput
+            label="描述"
+            value={editing.description}
+            onChange={(value) => setEditing({ ...editing, description: value })}
+          />
+          <div className="admin-form-row">
+            <AdminSelect
+              label="板块类型"
+              value={editing.kind}
+              options={[
+                { value: "directory", label: "导航目录（通用站点）" },
+                { value: "relay", label: "中转站（含 API 专属字段）" }
+              ]}
+              onChange={(value) => setEditing({ ...editing, kind: value })}
+            />
+            <AdminInput label="图标" value={editing.icon} onChange={(value) => setEditing({ ...editing, icon: value })} />
+          </div>
+          <div className="board-manager-actions">
+            <button className="primary-button" type="submit" disabled={saving}>
+              <Plus size={18} />
+              {saving ? "保存中..." : editingExists ? "保存修改" : "新增板块"}
+            </button>
+            {editingExists && (
+              <button className="secondary-button" type="button" onClick={() => setEditing(emptyBoard)}>
+                取消编辑
+              </button>
+            )}
+          </div>
+        </form>
+        <div className="board-list">
+          {boards.map((board) => (
+            <div className="admin-row static" key={board.slug}>
+              <div className="admin-row-main">
+                <strong>{board.name}</strong>
+                <span>
+                  {board.slug} · {board.kind === "relay" ? "中转站" : "导航目录"} · {board.entryCount} 个站点
+                </span>
+              </div>
+              <div className="admin-actions">
+                <button
+                  className="icon-button"
+                  onClick={() => setEditing({ ...board })}
+                  aria-label={`编辑板块 ${board.name}`}
+                  title="编辑板块"
+                >
+                  <Edit3 size={18} />
+                </button>
+                <button
+                  className="icon-button danger"
+                  onClick={() => removeBoard(board)}
+                  disabled={board.slug === "relay"}
+                  aria-label={`删除板块 ${board.name}`}
+                  title={board.slug === "relay" ? "默认板块不能删除" : "删除板块"}
+                >
+                  <Trash2 size={18} />
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
     </section>
@@ -1826,13 +1953,16 @@ function AdminInput({ label, value, onChange, type = "text", required = false })
 }
 
 function AdminSelect({ label, value, options, onChange }) {
+  const normalizedOptions = options.map((option) =>
+    typeof option === "string" ? { value: option, label: option } : option
+  );
   return (
     <label>
       {label}
       <select value={value} onChange={(event) => onChange(event.target.value)}>
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
+        {normalizedOptions.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>
