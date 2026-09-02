@@ -52,7 +52,8 @@ const iconMap = {
   Network,
   Languages,
   WandSparkles,
-  TerminalSquare
+  TerminalSquare,
+  Sparkles
 };
 
 const OAUTH_STATE_KEY = "azurekiln:oauth:state";
@@ -74,6 +75,7 @@ function createEmptyStation() {
     url: "",
     apiEndpoint: "",
     cdkUrl: "",
+    boardSlug: "relay",
     category: "API 接入",
     tags: [],
     models: [],
@@ -103,6 +105,8 @@ function App() {
   const storedSession = getStoredSession();
   const [view, setView] = useState(() => (window.location.pathname === "/oauth/callback" ? "oauth-callback" : "explore"));
   const [stations, setStations] = useState([]);
+  const [boards, setBoards] = useState([]);
+  const [activeBoard, setActiveBoard] = useState("全部");
   const [favorites, setFavorites] = useState([]);
   const [recentIds, setRecentIds] = useState(() => readJson("azurekiln:recent", []));
   const [selectedStationId, setSelectedStationId] = useState("");
@@ -119,6 +123,7 @@ function App() {
 
   useEffect(() => {
     refreshStations();
+    refreshBoards();
   }, []);
 
   useEffect(() => {
@@ -143,17 +148,22 @@ function App() {
     return () => window.clearInterval(timer);
   }, [apiError]);
 
+  const boardStations = useMemo(
+    () => (activeBoard === "全部" ? stations : stations.filter((station) => station.boardSlug === activeBoard)),
+    [activeBoard, stations]
+  );
+
   const categories = useMemo(
-    () => ["全部", ...Array.from(new Set(stations.map((station) => station.category))).sort()],
-    [stations]
+    () => ["全部", ...Array.from(new Set(boardStations.map((station) => station.category))).sort()],
+    [boardStations]
   );
 
   const allTags = useMemo(
     () =>
-      Array.from(new Set(stations.flatMap((station) => station.tags || []))).sort((a, b) =>
+      Array.from(new Set(boardStations.flatMap((station) => station.tags || []))).sort((a, b) =>
         a.localeCompare(b, "zh-CN")
       ),
-    [stations]
+    [boardStations]
   );
 
   const selectedStation = stations.find((station) => station.id === selectedStationId) || stations[0];
@@ -162,7 +172,7 @@ function App() {
 
   const filteredStations = useMemo(() => {
     const keyword = query.trim().toLowerCase();
-    return stations.filter((station) => {
+    return boardStations.filter((station) => {
       const haystack = [
         station.name,
         station.tagline,
@@ -180,7 +190,7 @@ function App() {
         (activeTags.length === 0 || activeTags.every((tag) => station.tags.includes(tag)))
       );
     });
-  }, [activeTags, category, query, stations]);
+  }, [activeTags, boardStations, category, query]);
 
   async function refreshStations() {
     setLoading(true);
@@ -240,6 +250,15 @@ function App() {
       showToast(error.message);
     } finally {
       setCheckingStationIds((current) => current.filter((id) => id !== stationId));
+    }
+  }
+
+  async function refreshBoards() {
+    try {
+      const data = await api("/api/boards");
+      setBoards(data.boards);
+    } catch {
+      // 板块加载失败时回退为不过滤，站点列表仍然可用。
     }
   }
 
@@ -405,14 +424,38 @@ function App() {
       body: JSON.stringify(payload)
     });
     await refreshStations();
-    showToast("中转站已保存");
+    await refreshBoards();
+    showToast("站点已保存");
   }
 
   async function deleteStation(stationId) {
     await api(`/api/admin/stations/${stationId}`, { method: "DELETE" });
     await refreshStations();
     await refreshFavorites();
-    showToast("中转站已删除");
+    await refreshBoards();
+    showToast("站点已删除");
+  }
+
+  async function saveBoard(board) {
+    const method = boards.some((item) => item.slug === board.slug) ? "PUT" : "POST";
+    const path = method === "PUT" ? `/api/admin/boards/${board.slug}` : "/api/admin/boards";
+    await api(path, {
+      method,
+      body: JSON.stringify(board)
+    });
+    await refreshBoards();
+    await refreshStations();
+    showToast("板块已保存");
+  }
+
+  async function deleteBoard(slug) {
+    await api(`/api/admin/boards/${slug}`, { method: "DELETE" });
+    if (activeBoard === slug) {
+      setActiveBoard("全部");
+    }
+    await refreshBoards();
+    await refreshStations();
+    showToast("板块已删除");
   }
 
   async function reorderStations(ids) {
@@ -509,6 +552,8 @@ function App() {
           <ExploreView
             activeTags={activeTags}
             allTags={allTags}
+            boards={boards}
+            activeBoard={activeBoard}
             categories={categories}
             category={category}
             favoriteIds={favoriteIds}
@@ -520,6 +565,7 @@ function App() {
             statusRefreshing={statusRefreshing}
             checkingStationIds={checkingStationIds}
             setActiveTags={setActiveTags}
+            setActiveBoard={setActiveBoard}
             setCategory={setCategory}
             setQuery={setQuery}
             toggleFavorite={toggleFavorite}
@@ -541,7 +587,12 @@ function App() {
             isCheckingLatency={checkingStationIds.includes(selectedStation.id)}
             onRefreshLatency={() => refreshStationStatus(selectedStation.id)}
             related={stations
-              .filter((station) => station.id !== selectedStation.id && station.category === selectedStation.category)
+              .filter(
+                (station) =>
+                  station.id !== selectedStation.id &&
+                  station.boardSlug === selectedStation.boardSlug &&
+                  station.category === selectedStation.category
+              )
               .slice(0, 3)}
             openDetail={openDetail}
           />
@@ -658,6 +709,8 @@ function ApiNotice({ message, onRetry }) {
 function ExploreView({
   activeTags,
   allTags,
+  boards,
+  activeBoard,
   categories,
   category,
   favoriteIds,
@@ -668,6 +721,7 @@ function ExploreView({
   probeInfo,
   statusRefreshing,
   setActiveTags,
+  setActiveBoard,
   setCategory,
   setQuery,
   toggleFavorite,
@@ -688,11 +742,11 @@ function ExploreView({
         <div className="hero-copy">
           <div className="eyebrow">
             <Sparkles size={16} />
-            AI 中转站汇总与直达入口
+            AI 导航与直达入口
           </div>
-          <h1>统一发现、筛选、收藏和打开你的 AI 中转站</h1>
+          <h1>统一发现、筛选、收藏和打开你的 AI 站点</h1>
           <p>
-            数据现在来自 MySQL。普通用户可以浏览、收藏和直达；管理员登录后可以进入管理后台新增、编辑和删除中转站。
+            数据来自 MySQL，按板块组织：中转站与官方入口等。普通用户可以浏览、收藏和直达；管理员登录后可以维护板块和站点。
           </p>
         </div>
         <div className="hero-panel" id="status">
@@ -715,13 +769,35 @@ function ExploreView({
         </div>
       </section>
 
-      <section className="control-panel" aria-label="筛选中转站">
+      <section className="control-panel" aria-label="筛选站点">
+        <div className="board-filter-row">
+          <div className="filter-label">
+            <LayoutGrid size={16} />
+            板块
+          </div>
+          <div className="board-tabs">
+            <button className={`chip ${activeBoard === "全部" ? "selected" : ""}`} onClick={() => setActiveBoard("全部")}>
+              全部
+            </button>
+            {boards.map((board) => (
+              <button
+                key={board.slug}
+                className={`chip ${activeBoard === board.slug ? "selected" : ""}`}
+                onClick={() => setActiveBoard(board.slug)}
+                title={board.description}
+              >
+                {board.name}
+                <span className="board-count">{board.entryCount}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="search-box">
           <Search size={20} />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索中转站、模型、标签、地区..."
+            placeholder="搜索站点、模型、标签、地区..."
           />
         </div>
         <div className="category-row">
@@ -769,7 +845,7 @@ function ExploreView({
 
       <section className="results-header">
         <div>
-          <h2>中转站目录</h2>
+          <h2>站点目录</h2>
           <p>当前匹配 {filteredStations.length} 个站点</p>
         </div>
         <div className="view-tools">
@@ -826,19 +902,22 @@ function StationCard({
   onRefreshLatency
 }) {
   const Icon = iconMap[station.icon] || ServerCog;
+  const isRelayBoard = station.boardKind === "relay";
   return (
     <article className={`station-card accent-${station.accent} ${featured ? "featured" : ""}`}>
       <div className="card-top">
         <StationIcon station={station} Icon={Icon} className="station-icon" size={26} />
         <div className="card-meta-badges">
-          <span
-            className={`checkin-badge ${station.supportsCheckin ? "supported" : ""}`}
-            title={getCheckinLabel(station)}
-            aria-label={getCheckinLabel(station)}
-          >
-            <Gift size={15} />
-            {station.supportsCheckin && station.checkinQuota && <span>{station.checkinQuota}</span>}
-          </span>
+          {isRelayBoard && (
+            <span
+              className={`checkin-badge ${station.supportsCheckin ? "supported" : ""}`}
+              title={getCheckinLabel(station)}
+              aria-label={getCheckinLabel(station)}
+            >
+              <Gift size={15} />
+              {station.supportsCheckin && station.checkinQuota && <span>{station.checkinQuota}</span>}
+            </span>
+          )}
           <span className="click-badge" title="点击量">
             <MousePointerClick size={15} />
             {formatClickCount(station.clickCount)}
@@ -847,7 +926,7 @@ function StationCard({
         <button
           className={`bookmark-button ${isFavorite ? "saved" : ""}`}
           onClick={onFavorite}
-          aria-label={isFavorite ? "取消收藏" : "收藏中转站"}
+          aria-label={isFavorite ? "取消收藏" : "收藏站点"}
         >
           <Bookmark size={18} fill={isFavorite ? "currentColor" : "none"} />
         </button>
@@ -867,13 +946,15 @@ function StationCard({
       </div>
       <p className="station-tagline">{station.tagline}</p>
       <p className="station-description">{station.description}</p>
-      <div className="endpoint-box">
-        <span>API 端点</span>
-        <code>{station.apiEndpoint || station.url}</code>
-        <button type="button" onClick={onCopyEndpoint} aria-label="复制 API 端点" title="复制 API 端点">
-          <Copy size={15} />
-        </button>
-      </div>
+      {isRelayBoard && (
+        <div className="endpoint-box">
+          <span>API 端点</span>
+          <code>{station.apiEndpoint || station.url}</code>
+          <button type="button" onClick={onCopyEndpoint} aria-label="复制 API 端点" title="复制 API 端点">
+            <Copy size={15} />
+          </button>
+        </div>
+      )}
       <div className="tag-row">
         {station.tags.slice(0, featured ? 5 : 3).map((tag) => (
           <span key={tag}>{tag}</span>
@@ -961,6 +1042,7 @@ function DetailView({
   onRefreshLatency
 }) {
   const Icon = iconMap[station.icon] || ServerCog;
+  const isRelayBoard = station.boardKind === "relay";
   return (
     <section className="detail-page">
       <button className="back-button" onClick={onBack}>
@@ -1014,9 +1096,9 @@ function DetailView({
               value={`${station.latency}ms`}
               action={<LatencyRefreshButton isChecking={isCheckingLatency} onClick={onRefreshLatency} />}
             />
-            <Metric label="30 天可用率" value={station.uptime} />
+            {isRelayBoard && <Metric label="30 天可用率" value={station.uptime} />}
             <Metric label="区域" value={station.region} />
-            <Metric label="接口形态" value={station.apiShape} />
+            {isRelayBoard && <Metric label="接口形态" value={station.apiShape} />}
           </div>
           <div className="pulse-chart" aria-label="性能趋势图">
             {[42, 54, 48, 70, 62, 88, 64, 76, 58, 80, 66, 72].map((height, index) => (
@@ -1025,21 +1107,43 @@ function DetailView({
           </div>
         </section>
 
-        <ModelCompatibilityPanel models={station.models} modelLinks={station.modelLinks} />
-        <InfoPanel title="安全与治理" items={station.security} icon={<ShieldCheck size={18} />} />
+        {(station.models.length > 0 || station.modelLinks.length > 0) && (
+          <ModelCompatibilityPanel models={station.models} modelLinks={station.modelLinks} />
+        )}
+        {station.security.length > 0 && <InfoPanel title="安全与治理" items={station.security} icon={<ShieldCheck size={18} />} />}
 
-        <section className="panel-card">
-          <h2>价格与用途</h2>
-          <div className="pricing-box">{station.pricing}</div>
-          <div className="tag-row">
-            {station.useCases.map((item) => (
-              <span key={item}>{item}</span>
-            ))}
-          </div>
-          <a className="docs-link" href={station.docs} target="_blank" rel="noreferrer">
-            查看文档 <ArrowUpRight size={16} />
-          </a>
-        </section>
+        {isRelayBoard && (
+          <section className="panel-card">
+            <h2>价格与用途</h2>
+            <div className="pricing-box">{station.pricing}</div>
+            <div className="tag-row">
+              {station.useCases.map((item) => (
+                <span key={item}>{item}</span>
+              ))}
+            </div>
+            <a className="docs-link" href={station.docs} target="_blank" rel="noreferrer">
+              查看文档 <ArrowUpRight size={16} />
+            </a>
+          </section>
+        )}
+        {!isRelayBoard && (
+          <section className="panel-card">
+            <h2>站点信息</h2>
+            <div className="list-stack">
+              <div className="list-item">
+                <ExternalLink size={18} />
+                <span>{station.url}</span>
+              </div>
+              <div className="list-item">
+                <LayoutDashboard size={18} />
+                <span>所属板块：{station.boardName || station.boardSlug}</span>
+              </div>
+            </div>
+            <a className="docs-link" href={station.docs} target="_blank" rel="noreferrer">
+              查看文档 <ArrowUpRight size={16} />
+            </a>
+          </section>
+        )}
       </div>
 
       {related.length > 0 && (
@@ -1830,7 +1934,7 @@ function Footer() {
   return (
     <footer className="site-footer">
       <span>AzureKiln AI Hub</span>
-      <p>用于发现、评估、收藏并直达 AI 中转站的工作台。</p>
+      <p>用于发现、评估、收藏并直达 AI 站点的导航工作台。</p>
     </footer>
   );
 }

@@ -178,7 +178,7 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 
 app.get("/api/stations", async (_req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name
      FROM stations s
      LEFT JOIN boards b ON b.slug = s.board_slug
      ORDER BY s.sort_order ASC, s.featured DESC, s.score DESC, s.name ASC`
@@ -252,7 +252,7 @@ app.post("/api/stations/:id/click", async (req, res) => {
 
 app.get("/api/stations/:id", async (req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name
      FROM stations s
      LEFT JOIN boards b ON b.slug = s.board_slug
      WHERE s.id = :id
@@ -268,7 +268,7 @@ app.get("/api/stations/:id", async (req, res) => {
 
 app.get("/api/favorites", requireAuth, async (req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind FROM favorites f
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name FROM favorites f
      JOIN stations s ON s.id = f.station_id
      LEFT JOIN boards b ON b.slug = s.board_slug
      WHERE f.user_id = :userId
@@ -298,7 +298,7 @@ app.delete("/api/favorites/:stationId", requireAuth, async (req, res) => {
 app.get("/api/admin/backup", requireAdmin, async (_req, res) => {
   const [rows, boardRows] = await Promise.all([
     query(
-      `SELECT s.*, b.kind AS board_kind
+      `SELECT s.*, b.kind AS board_kind, b.name AS board_name
        FROM stations s
        LEFT JOIN boards b ON b.slug = s.board_slug
        ORDER BY s.sort_order ASC, s.featured DESC, s.score DESC, s.name ASC`
@@ -752,6 +752,7 @@ function toStation(row) {
     cdkUrl: row.cdk_url || "",
     boardSlug,
     boardKind: row.board_kind || (boardSlug === "relay" ? "relay" : "directory"),
+    boardName: row.board_name || (boardSlug === "relay" ? "中转站" : boardSlug),
     category: row.category,
     tags: parseJson(row.tags),
     models: parseJson(row.models),

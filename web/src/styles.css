@@ -314,6 +314,37 @@ a {
   margin-top: 16px;
 }
 
+.board-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.board-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.board-tabs .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.board-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: white;
+  color: var(--primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 .tag-filter-row {
   align-items: center;
   margin-top: 16px;
