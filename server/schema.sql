@@ -15,6 +15,19 @@ CREATE TABLE IF NOT EXISTS users (
   UNIQUE KEY users_email_unique (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS boards (
+  slug VARCHAR(60) NOT NULL,
+  name VARCHAR(80) NOT NULL,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  icon VARCHAR(80) NOT NULL DEFAULT 'LayoutGrid',
+  kind ENUM('relay', 'directory') NOT NULL DEFAULT 'directory',
+  sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (slug)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS stations (
   id VARCHAR(80) NOT NULL,
   name VARCHAR(160) NOT NULL,
@@ -23,6 +36,7 @@ CREATE TABLE IF NOT EXISTS stations (
   url VARCHAR(500) NOT NULL,
   api_endpoint VARCHAR(500) NOT NULL,
   cdk_url VARCHAR(500) NULL,
+  board_slug VARCHAR(60) NOT NULL DEFAULT 'relay',
   category VARCHAR(80) NOT NULL,
   tags JSON NOT NULL,
   models JSON NOT NULL,
@@ -52,8 +66,10 @@ CREATE TABLE IF NOT EXISTS stations (
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY stations_category_idx (category),
+  KEY stations_board_slug_idx (board_slug),
   KEY stations_sort_order_idx (sort_order),
-  KEY stations_score_idx (score)
+  KEY stations_score_idx (score),
+  CONSTRAINT stations_board_fk FOREIGN KEY (board_slug) REFERENCES boards (slug) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS favorites (

@@ -6,6 +6,7 @@ import jwt from "jsonwebtoken";
 import { escape as escapeSqlValue } from "mysql2";
 import crypto from "node:crypto";
 import { pool, query } from "./db.js";
+import { boards as defaultBoards } from "./seed-data/boards.js";
 import {
   decryptBackup,
   encryptBackup,
@@ -27,6 +28,8 @@ const oauthScope = process.env.OAUTH_SCOPE || "openid profile email";
 const backupFormat = "azurekiln-ai-hub-backup";
 const backupVersion = 1;
 const maxBackupStations = 1000;
+const maxBackupBoards = 200;
+const boardKinds = ["relay", "directory"];
 
 app.use(
   cors({
@@ -43,6 +46,63 @@ app.get("/api/health", async (_req, res) => {
   } catch (error) {
     res.status(503).json({ ok: false, error: error.message });
   }
+});
+
+app.get("/api/boards", async (_req, res) => {
+  const rows = await query(boardListSql(false));
+  res.json({ boards: rows.map(toBoard) });
+});
+
+app.get("/api/admin/boards", requireAdmin, async (_req, res) => {
+  const rows = await query(boardListSql(true));
+  res.json({ boards: rows.map(toBoard) });
+});
+
+app.post("/api/admin/boards", requireAdmin, async (req, res) => {
+  const board = normalizeBoard(req.body);
+  const existing = await query("SELECT slug FROM boards WHERE slug = :slug LIMIT 1", { slug: board.slug });
+  if (existing[0]) {
+    res.status(409).json({ error: "板块标识已存在" });
+    return;
+  }
+  await query(
+    `INSERT INTO boards (slug, name, description, icon, kind, sort_order, enabled)
+     VALUES (:slug, :name, :description, :icon, :kind, :sortOrder, :enabled)`,
+    { ...board, enabled: board.enabled ? 1 : 0 }
+  );
+  res.status(201).json({ board });
+});
+
+app.put("/api/admin/boards/:slug", requireAdmin, async (req, res) => {
+  const board = normalizeBoard({ ...req.body, slug: req.params.slug });
+  const existing = await query("SELECT slug FROM boards WHERE slug = :slug LIMIT 1", { slug: board.slug });
+  if (!existing[0]) {
+    res.status(404).json({ error: "板块不存在" });
+    return;
+  }
+  await query(
+    `UPDATE boards
+     SET name = :name, description = :description, icon = :icon, kind = :kind, sort_order = :sortOrder, enabled = :enabled
+     WHERE slug = :slug`,
+    { ...board, enabled: board.enabled ? 1 : 0 }
+  );
+  res.json({ board });
+});
+
+app.delete("/api/admin/boards/:slug", requireAdmin, async (req, res) => {
+  const slug = String(req.params.slug || "").trim();
+  if (slug === "relay") {
+    res.status(400).json({ error: "默认板块不能删除" });
+    return;
+  }
+  const countRows = await query("SELECT COUNT(*) AS count FROM stations WHERE board_slug = :slug", { slug });
+  const count = Number(countRows[0]?.count || 0);
+  if (count > 0) {
+    res.status(400).json({ error: `该板块下还有 ${count} 个站点，请先移动或删除` });
+    return;
+  }
+  await query("DELETE FROM boards WHERE slug = :slug", { slug });
+  res.json({ ok: true });
 });
 
 app.post("/api/auth/login", async (req, res) => {
@@ -117,7 +177,12 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 });
 
 app.get("/api/stations", async (_req, res) => {
-  const rows = await query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC");
+  const rows = await query(
+    `SELECT s.*, b.kind AS board_kind
+     FROM stations s
+     LEFT JOIN boards b ON b.slug = s.board_slug
+     ORDER BY s.sort_order ASC, s.featured DESC, s.score DESC, s.name ASC`
+  );
   res.json({ stations: rows.map(toStation) });
 });
 
@@ -186,7 +251,14 @@ app.post("/api/stations/:id/click", async (req, res) => {
 });
 
 app.get("/api/stations/:id", async (req, res) => {
-  const rows = await query("SELECT * FROM stations WHERE id = :id LIMIT 1", { id: req.params.id });
+  const rows = await query(
+    `SELECT s.*, b.kind AS board_kind
+     FROM stations s
+     LEFT JOIN boards b ON b.slug = s.board_slug
+     WHERE s.id = :id
+     LIMIT 1`,
+    { id: req.params.id }
+  );
   if (!rows[0]) {
     res.status(404).json({ error: "中转站不存在" });
     return;
@@ -196,8 +268,9 @@ app.get("/api/stations/:id", async (req, res) => {
 
 app.get("/api/favorites", requireAuth, async (req, res) => {
   const rows = await query(
-    `SELECT s.* FROM favorites f
+    `SELECT s.*, b.kind AS board_kind FROM favorites f
      JOIN stations s ON s.id = f.station_id
+     LEFT JOIN boards b ON b.slug = s.board_slug
      WHERE f.user_id = :userId
      ORDER BY f.created_at DESC`,
     { userId: req.user.id }
@@ -223,22 +296,35 @@ app.delete("/api/favorites/:stationId", requireAuth, async (req, res) => {
 });
 
 app.get("/api/admin/backup", requireAdmin, async (_req, res) => {
-  const rows = await query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC");
+  const [rows, boardRows] = await Promise.all([
+    query(
+      `SELECT s.*, b.kind AS board_kind
+       FROM stations s
+       LEFT JOIN boards b ON b.slug = s.board_slug
+       ORDER BY s.sort_order ASC, s.featured DESC, s.score DESC, s.name ASC`
+    ),
+    query("SELECT * FROM boards ORDER BY sort_order ASC, slug ASC")
+  ]);
   res.json({
     format: backupFormat,
     version: backupVersion,
     exportedAt: new Date().toISOString(),
+    boards: boardRows.map(toBackupBoard),
     stations: rows.map(toBackupStation)
   });
 });
 
 app.get("/api/admin/backup/sql", requireAdmin, async (_req, res) => {
-  const rows = await query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC");
+  const [rows, boardRows] = await Promise.all([
+    query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC"),
+    query("SELECT * FROM boards ORDER BY sort_order ASC, slug ASC")
+  ]);
   const exportedAt = new Date().toISOString();
   res.json({
     exportedAt,
+    boards: boardRows.length,
     stations: rows.length,
-    sql: createSqlBackup(rows.map(toStation), exportedAt)
+    sql: createSqlBackup(rows.map(toStation), boardRows.map(toBoard), exportedAt)
   });
 });
 
@@ -251,7 +337,7 @@ app.post("/api/admin/backup/full-encrypted", requireAdmin, async (req, res) => {
     return;
   }
 
-  const [users, stations, favorites] = await Promise.all([
+  const [users, stations, favorites, boards] = await Promise.all([
     query("SELECT id, name, email, password_hash, role, created_at FROM users ORDER BY id ASC"),
     query("SELECT * FROM stations ORDER BY sort_order ASC, id ASC"),
     query(
@@ -259,20 +345,21 @@ app.post("/api/admin/backup/full-encrypted", requireAdmin, async (req, res) => {
        FROM favorites f
        JOIN users u ON u.id = f.user_id
        ORDER BY u.email ASC, f.station_id ASC`
-    )
+    ),
+    query("SELECT * FROM boards ORDER BY sort_order ASC, slug ASC")
   ]);
   const exportedAt = new Date().toISOString();
   const payload = {
     format: fullBackupFormat,
     version: fullBackupVersion,
     exportedAt,
-    tables: { users, stations, favorites }
+    tables: { users, stations, favorites, boards }
   };
   const backup = await encryptBackup(payload, passphrase);
   res.json({
     backup,
     exportedAt,
-    counts: { users: users.length, stations: stations.length, favorites: favorites.length }
+    counts: { users: users.length, stations: stations.length, favorites: favorites.length, boards: boards.length }
   });
 });
 
@@ -301,22 +388,36 @@ app.post("/api/admin/backup/full-encrypted/import", requireAdmin, async (req, re
 });
 
 app.post("/api/admin/backup/import", requireAdmin, async (req, res) => {
-  let stations;
+  let backup;
   try {
-    stations = normalizeBackup(req.body);
+    backup = normalizeBackup(req.body);
   } catch (error) {
     res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const boardRows = await query("SELECT slug FROM boards");
+  const databaseBoardSlugs = new Set(boardRows.map((row) => row.slug));
+  const backupBoardSlugs = new Set(backup.boards.map((board) => board.slug));
+  const missingBoard = backup.stations.find(
+    (station) => !backupBoardSlugs.has(station.boardSlug) && !databaseBoardSlugs.has(station.boardSlug)
+  );
+  if (missingBoard) {
+    res.status(400).json({ error: `站点 ${missingBoard.id} 引用的板块 ${missingBoard.boardSlug} 不存在` });
     return;
   }
 
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    for (const station of stations) {
+    for (const board of backup.boards) {
+      await upsertBoard(board, (sql, params) => connection.execute(sql, params));
+    }
+    for (const station of backup.stations) {
       await upsertStation(station, (sql, params) => connection.execute(sql, params));
     }
     await connection.commit();
-    res.json({ ok: true, imported: stations.length });
+    res.json({ ok: true, imported: backup.stations.length, boards: backup.boards.length });
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -388,11 +489,59 @@ process.on("SIGINT", async () => {
 });
 
 async function bootstrap() {
+  await ensureBoards();
   await ensureStationColumns();
   app.listen(port, () => {
     console.log(`API server listening on http://localhost:${port}`);
   });
   startProbeScheduler(query);
+}
+
+async function ensureBoards() {
+  await query(
+    `CREATE TABLE IF NOT EXISTS boards (
+      slug VARCHAR(60) NOT NULL,
+      name VARCHAR(80) NOT NULL,
+      description VARCHAR(255) NOT NULL DEFAULT '',
+      icon VARCHAR(80) NOT NULL DEFAULT 'LayoutGrid',
+      kind ENUM('relay', 'directory') NOT NULL DEFAULT 'directory',
+      sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (slug)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  for (const [index, board] of defaultBoards.entries()) {
+    await upsertBoard({ ...board, sortOrder: board.sortOrder || (index + 1) * 10 });
+  }
+
+  const stationColumns = await query(
+    `SELECT COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'stations'
+       AND COLUMN_NAME = 'board_slug'`
+  );
+  if (!stationColumns.length) {
+    await query("ALTER TABLE stations ADD COLUMN board_slug VARCHAR(60) NOT NULL DEFAULT 'relay' AFTER cdk_url");
+  }
+
+  const constraints = await query(
+    `SELECT CONSTRAINT_NAME
+     FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+     WHERE CONSTRAINT_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'stations'
+       AND CONSTRAINT_NAME = 'stations_board_fk'`
+  );
+  if (!constraints.length) {
+    await query(
+      `ALTER TABLE stations
+       ADD CONSTRAINT stations_board_fk
+       FOREIGN KEY (board_slug) REFERENCES boards (slug)
+       ON DELETE RESTRICT ON UPDATE CASCADE`
+    );
+  }
 }
 
 async function ensureStationColumns() {
@@ -592,6 +741,7 @@ function parseJson(value) {
 }
 
 function toStation(row) {
+  const boardSlug = row.board_slug || "relay";
   return {
     id: row.id,
     name: row.name,
@@ -600,6 +750,8 @@ function toStation(row) {
     url: row.url,
     apiEndpoint: row.api_endpoint || row.url,
     cdkUrl: row.cdk_url || "",
+    boardSlug,
+    boardKind: row.board_kind || (boardSlug === "relay" ? "relay" : "directory"),
     category: row.category,
     tags: parseJson(row.tags),
     models: parseJson(row.models),
@@ -633,6 +785,61 @@ function toBackupStation(row) {
   return station;
 }
 
+function toBoard(row) {
+  return {
+    slug: row.slug,
+    name: row.name,
+    description: row.description || "",
+    icon: row.icon || "LayoutGrid",
+    kind: row.kind,
+    sortOrder: Number(row.sort_order || 0),
+    enabled: Boolean(row.enabled),
+    entryCount: Number(row.entry_count || 0)
+  };
+}
+
+function toBackupBoard(row) {
+  const { entryCount, ...board } = toBoard(row);
+  return board;
+}
+
+function boardListSql(includeDisabled) {
+  return `SELECT b.*, (SELECT COUNT(*) FROM stations s WHERE s.board_slug = b.slug) AS entry_count
+     FROM boards b
+     ${includeDisabled ? "" : "WHERE b.enabled = 1"}
+     ORDER BY b.sort_order ASC, b.name ASC`;
+}
+
+function normalizeBoard(input) {
+  const board = {
+    slug: String(input.slug || "").trim().toLowerCase(),
+    name: String(input.name || "").trim(),
+    description: String(input.description || "").trim().slice(0, 255),
+    icon: String(input.icon || "LayoutGrid").trim(),
+    kind: boardKinds.includes(input.kind) ? input.kind : "directory",
+    sortOrder: Number(input.sortOrder || 0),
+    enabled: input.enabled === undefined ? true : Boolean(input.enabled)
+  };
+  if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(board.slug)) {
+    throw new Error("板块标识只能包含小写字母、数字和中划线，且以字母或数字开头");
+  }
+  if (!board.name) {
+    throw new Error("板块名称不能为空");
+  }
+  return board;
+}
+
+async function upsertBoard(board, execute = query) {
+  await execute(
+    `INSERT INTO boards (slug, name, description, icon, kind, sort_order, enabled)
+     VALUES (:slug, :name, :description, :icon, :kind, :sortOrder, :enabled)
+     ON DUPLICATE KEY UPDATE
+       name = VALUES(name), description = VALUES(description), icon = VALUES(icon),
+       kind = VALUES(kind), sort_order = VALUES(sort_order), enabled = VALUES(enabled)`,
+    { ...board, enabled: board.enabled ? 1 : 0 }
+  );
+}
+
 function toStationStatus(row) {
   return {
     id: row.id,
@@ -658,6 +865,7 @@ function normalizeStation(input) {
     url: String(input.url || "").trim(),
     apiEndpoint: String(input.apiEndpoint || input.api_endpoint || input.url || "").trim(),
     cdkUrl: String(input.cdkUrl || input.cdk_url || "").trim(),
+    boardSlug: String(input.boardSlug || input.board_slug || "relay").trim().toLowerCase(),
     category: String(input.category || "未分类").trim(),
     tags: parseJson(input.tags),
     models: parseJson(input.models),
@@ -685,6 +893,9 @@ function normalizeStation(input) {
 
   if (!station.id || !station.name || !station.url) {
     throw new Error("id、名称和直达链接不能为空");
+  }
+  if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(station.boardSlug)) {
+    throw new Error("板块标识无效");
   }
   return station;
 }
@@ -719,10 +930,43 @@ function normalizeBackup(input) {
   if (new Set(ids).size !== ids.length) {
     throw new Error("备份文件包含重复的站点 ID");
   }
-  return stations;
+
+  const boards = normalizeBackupBoards(input.boards);
+  const boardSlugs = new Set(boards.map((board) => board.slug));
+  const missingBoard = stations.find(
+    (station) => station.boardSlug !== "relay" && !boardSlugs.has(station.boardSlug)
+  );
+  if (missingBoard) {
+    throw new Error(`站点 ${missingBoard.id} 引用的板块 ${missingBoard.boardSlug} 不存在，备份需包含该板块`);
+  }
+
+  return { stations, boards };
 }
 
-function createSqlBackup(stations, exportedAt) {
+function normalizeBackupBoards(input) {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) {
+    throw new Error("备份文件中的板块配置列表无效");
+  }
+  if (input.length > maxBackupBoards) {
+    throw new Error(`单次最多导入 ${maxBackupBoards} 个板块`);
+  }
+
+  const boards = input.map((item, index) => {
+    try {
+      return normalizeBoard(item);
+    } catch (error) {
+      throw new Error(`第 ${index + 1} 个板块配置无效：${error.message}`);
+    }
+  });
+  const slugs = boards.map((board) => board.slug);
+  if (new Set(slugs).size !== slugs.length) {
+    throw new Error("备份文件包含重复的板块标识");
+  }
+  return boards;
+}
+
+function createSqlBackup(stations, boards, exportedAt) {
   const columns = [
     ["id", "id"],
     ["name", "name"],
@@ -731,6 +975,7 @@ function createSqlBackup(stations, exportedAt) {
     ["url", "url"],
     ["api_endpoint", "apiEndpoint"],
     ["cdk_url", "cdkUrl"],
+    ["board_slug", "boardSlug"],
     ["category", "category"],
     ["tags", "tags"],
     ["models", "models"],
@@ -771,12 +1016,37 @@ function createSqlBackup(stations, exportedAt) {
     return `INSERT INTO \`stations\` (${columnSql})\nVALUES (${values.join(", ")})\nON DUPLICATE KEY UPDATE ${updateSql};`;
   });
 
+  const boardColumns = [
+    ["slug", "slug"],
+    ["name", "name"],
+    ["description", "description"],
+    ["icon", "icon"],
+    ["kind", "kind"],
+    ["sort_order", "sortOrder"],
+    ["enabled", "enabled"]
+  ];
+  const boardColumnSql = boardColumns.map(([column]) => `\`${column}\``).join(", ");
+  const boardUpdateSql = boardColumns
+    .slice(1)
+    .map(([column]) => `\`${column}\` = VALUES(\`${column}\`)`)
+    .join(", ");
+  const boardStatements = boards.map((board) => {
+    const values = boardColumns.map(([column, key]) => {
+      if (column === "enabled") return board[key] ? "1" : "0";
+      return escapeSqlValue(board[key] ?? "");
+    });
+    return `INSERT INTO \`boards\` (${boardColumnSql})\nVALUES (${values.join(", ")})\nON DUPLICATE KEY UPDATE ${boardUpdateSql};`;
+  });
+
   return [
     "-- AzureKiln AI Hub stations configuration backup",
     `-- Exported at: ${exportedAt}`,
+    `-- Boards: ${boards.length}`,
     `-- Stations: ${stations.length}`,
     "SET NAMES utf8mb4;",
     "START TRANSACTION;",
+    "",
+    boardStatements.join("\n\n"),
     "",
     statements.join("\n\n"),
     "",
@@ -799,6 +1069,17 @@ function normalizeFullBackup(payload) {
   }
   if (payload.tables.users.length > 10000 || payload.tables.stations.length > maxBackupStations) {
     throw new Error("全量备份中的记录数量超过限制");
+  }
+
+  let boards = [];
+  if (payload.tables.boards !== undefined) {
+    try {
+      boards = normalizeBackupBoards(payload.tables.boards);
+    } catch (error) {
+      throw new Error(`全量备份中的板块配置无效：${error.message}`);
+    }
+  } else {
+    boards = defaultBoards.map((board) => normalizeBoard(board));
   }
 
   const users = payload.tables.users.map((row, index) => {
@@ -834,6 +1115,12 @@ function normalizeFullBackup(payload) {
   const stationIds = stationRecords.map((record) => record.station.id);
   if (new Set(stationIds).size !== stationIds.length) throw new Error("全量备份包含重复的站点 ID");
 
+  const boardSlugs = new Set(boards.map((board) => board.slug));
+  const missingBoard = stationRecords.find((record) => !boardSlugs.has(record.station.boardSlug));
+  if (missingBoard) {
+    throw new Error(`全量备份中的站点 ${missingBoard.station.id} 引用了不存在的板块 ${missingBoard.station.boardSlug}`);
+  }
+
   const emailSet = new Set(emails);
   const stationIdSet = new Set(stationIds);
   const favorites = payload.tables.favorites.map((row, index) => {
@@ -850,9 +1137,10 @@ function normalizeFullBackup(payload) {
 
   return {
     users,
+    boards,
     stationRecords,
     favorites,
-    counts: { users: users.length, stations: stationRecords.length, favorites: favorites.length }
+    counts: { users: users.length, boards: boards.length, stations: stationRecords.length, favorites: favorites.length }
   };
 }
 
@@ -865,6 +1153,10 @@ async function restoreFullBackup(connection, backup) {
          name = VALUES(name), password_hash = VALUES(password_hash), role = VALUES(role)`,
       [user.name, user.email, user.passwordHash, user.role, user.createdAt]
     );
+  }
+
+  for (const board of backup.boards) {
+    await upsertBoard(board, (sql, params) => connection.execute(sql, params));
   }
 
   for (const record of backup.stationRecords) {
@@ -908,18 +1200,18 @@ function parseBackupDate(value, fallback) {
 async function upsertStation(station, execute = query) {
   await execute(
     `INSERT INTO stations (
-      id, name, tagline, description, url, api_endpoint, cdk_url, category, tags, models, model_links, region,
+      id, name, tagline, description, url, api_endpoint, cdk_url, board_slug, category, tags, models, model_links, region,
       latency, uptime, status, security, pricing, launch_label, icon, icon_url, accent,
       featured, sort_order, click_count, supports_checkin, checkin_quota, score, api_shape, use_cases, docs
     ) VALUES (
-      :id, :name, :tagline, :description, :url, :apiEndpoint, :cdkUrl, :category, :tags,
+      :id, :name, :tagline, :description, :url, :apiEndpoint, :cdkUrl, :boardSlug, :category, :tags,
       :models, :modelLinks, :region, :latency, :uptime, :status,
       :security, :pricing, :launchLabel, :icon, :iconUrl, :accent,
       :featured, :sortOrder, :clickCount, :supportsCheckin, :checkinQuota, :score, :apiShape, :useCases, :docs
     )
     ON DUPLICATE KEY UPDATE
       name = VALUES(name), tagline = VALUES(tagline), description = VALUES(description),
-      url = VALUES(url), api_endpoint = VALUES(api_endpoint), cdk_url = VALUES(cdk_url), category = VALUES(category), tags = VALUES(tags),
+      url = VALUES(url), api_endpoint = VALUES(api_endpoint), cdk_url = VALUES(cdk_url), board_slug = VALUES(board_slug), category = VALUES(category), tags = VALUES(tags),
       models = VALUES(models), model_links = VALUES(model_links), region = VALUES(region), latency = VALUES(latency),
       uptime = VALUES(uptime), status = VALUES(status), security = VALUES(security),
       pricing = VALUES(pricing), launch_label = VALUES(launch_label), icon = VALUES(icon), icon_url = VALUES(icon_url),
