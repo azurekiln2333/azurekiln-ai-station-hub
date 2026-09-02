@@ -18,6 +18,11 @@ async function main() {
   await connection.query(schema.replaceAll("`azurekiln_ai_hub`", `\`${dbName}\``));
   await connection.changeUser({ database: dbName });
 
+  const [modelLinkColumns] = await connection.query("SHOW COLUMNS FROM stations LIKE 'model_links'");
+  if (!modelLinkColumns.length) {
+    await connection.query("ALTER TABLE stations ADD COLUMN model_links JSON NULL AFTER models");
+  }
+
   const adminEmail = process.env.ADMIN_EMAIL || "admin@azurekiln.ai";
   const adminPassword = process.env.ADMIN_PASSWORD || "admin123456";
   const demoEmail = process.env.DEMO_EMAIL || "demo@azurekiln.ai";
@@ -29,14 +34,14 @@ async function main() {
   for (const [index, station] of stations.entries()) {
     await connection.execute(
       `INSERT INTO stations (
-        id, name, tagline, description, url, api_endpoint, cdk_url, category, tags, models, region,
+        id, name, tagline, description, url, api_endpoint, cdk_url, category, tags, models, model_links, region,
         latency, uptime, status, security, pricing, launch_label, icon, icon_url, accent,
         featured, sort_order, click_count, supports_checkin, checkin_quota, score, api_shape, use_cases, docs
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         name = VALUES(name), tagline = VALUES(tagline), description = VALUES(description),
         url = VALUES(url), api_endpoint = VALUES(api_endpoint), cdk_url = VALUES(cdk_url), category = VALUES(category), tags = VALUES(tags),
-        models = VALUES(models), region = VALUES(region), latency = VALUES(latency),
+        models = VALUES(models), model_links = VALUES(model_links), region = VALUES(region), latency = VALUES(latency),
         uptime = VALUES(uptime), status = VALUES(status), security = VALUES(security),
         pricing = VALUES(pricing), launch_label = VALUES(launch_label), icon = VALUES(icon), icon_url = VALUES(icon_url),
         accent = VALUES(accent), featured = VALUES(featured), sort_order = VALUES(sort_order),
@@ -53,6 +58,7 @@ async function main() {
         station.category,
         JSON.stringify(station.tags),
         JSON.stringify(station.models),
+        JSON.stringify(station.modelLinks || []),
         station.region,
         station.latency,
         station.uptime,

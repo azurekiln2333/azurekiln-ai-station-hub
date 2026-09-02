@@ -9,6 +9,12 @@ export const stations = [
     category: "API 接入",
     tags: ["GPT-4o", "Claude", "Gemini", "企业", "低延迟"],
     models: ["GPT-4o", "Claude 3.5 Sonnet", "Gemini 1.5 Pro", "DeepSeek V3"],
+    modelLinks: [
+      { name: "GPT-4o", url: "https://openai.com/index/hello-gpt-4o/" },
+      { name: "Claude 3.5 Sonnet", url: "https://www.anthropic.com/claude/sonnet" },
+      { name: "Gemini 1.5 Pro", url: "https://deepmind.google/models/gemini/" },
+      { name: "DeepSeek V3", url: "https://www.deepseek.com/" }
+    ],
     region: "US-East",
     latency: 84,
     uptime: "99.99%",
@@ -34,6 +40,11 @@ export const stations = [
     category: "聊天界面",
     tags: ["聊天", "流式", "Claude", "客服", "高吞吐"],
     models: ["Claude 3.5 Sonnet", "GPT-4o mini", "Llama 3.1"],
+    modelLinks: [
+      { name: "Claude 3.5 Sonnet", url: "https://www.anthropic.com/claude/sonnet" },
+      { name: "GPT-4o mini", url: "https://openai.com/index/gpt-4o-mini-advancing-cost-efficient-intelligence/" },
+      { name: "Llama 3.1", url: "https://www.llama.com/" }
+    ],
     region: "Singapore",
     latency: 112,
     uptime: "99.82%",
@@ -58,6 +69,12 @@ export const stations = [
     category: "开发工具",
     tags: ["代码", "调试", "Copilot", "测试", "沙盒"],
     models: ["Claude 3 Opus", "DeepSeek Coder", "Codestral", "GPT-4.1"],
+    modelLinks: [
+      { name: "Claude 3 Opus", url: "https://www.anthropic.com/claude/opus" },
+      { name: "DeepSeek Coder", url: "https://www.deepseek.com/" },
+      { name: "Codestral", url: "https://mistral.ai/news/codestral" },
+      { name: "GPT-4.1", url: "https://openai.com/index/gpt-4-1/" }
+    ],
     region: "Tokyo",
     latency: 98,
     uptime: "99.95%",
@@ -82,6 +99,11 @@ export const stations = [
     category: "多模态",
     tags: ["DALL-E", "Whisper", "OCR", "图像", "批处理"],
     models: ["DALL-E 3", "Whisper V3", "Gemini 1.5 Pro Vision"],
+    modelLinks: [
+      { name: "DALL-E 3", url: "https://openai.com/index/dall-e-3/" },
+      { name: "Whisper V3", url: "https://openai.com/index/whisper/" },
+      { name: "Gemini 1.5 Pro Vision", url: "https://deepmind.google/models/gemini/" }
+    ],
     region: "EU-West",
     latency: 154,
     uptime: "100%",
@@ -106,6 +128,7 @@ export const stations = [
     category: "聚合路由",
     tags: ["全模型", "路由", "成本优化", "监控", "容灾"],
     models: ["All Primary Models", "Open Models", "Vision Models"],
+    modelLinks: [],
     region: "Global",
     latency: 42,
     uptime: "99.97%",
@@ -130,6 +153,11 @@ export const stations = [
     category: "效率工具",
     tags: ["翻译", "本地化", "术语库", "内容", "客服"],
     models: ["DeepL", "GPT-4o mini", "Qwen MT"],
+    modelLinks: [
+      { name: "DeepL", url: "https://www.deepl.com/translator" },
+      { name: "GPT-4o mini", url: "https://openai.com/index/gpt-4o-mini-advancing-cost-efficient-intelligence/" },
+      { name: "Qwen MT", url: "https://qwenlm.github.io/" }
+    ],
     region: "Hong Kong",
     latency: 195,
     uptime: "99.9%",
@@ -154,6 +182,12 @@ export const stations = [
     category: "多模态",
     tags: ["图像", "视频", "素材", "创意", "队列"],
     models: ["Flux", "Stable Diffusion XL", "Runway", "Kling"],
+    modelLinks: [
+      { name: "Flux", url: "https://blackforestlabs.ai/" },
+      { name: "Stable Diffusion XL", url: "https://stability.ai/stable-image" },
+      { name: "Runway", url: "https://runwayml.com/" },
+      { name: "Kling", url: "https://klingai.com/" }
+    ],
     region: "US-West",
     latency: 2450,
     uptime: "99.6%",
@@ -178,6 +212,11 @@ export const stations = [
     category: "开发工具",
     tags: ["代码", "Review", "Agent", "IDE", "自动修复"],
     models: ["GPT-4.1", "Claude Sonnet", "DeepSeek Coder"],
+    modelLinks: [
+      { name: "GPT-4.1", url: "https://openai.com/index/gpt-4-1/" },
+      { name: "Claude Sonnet", url: "https://www.anthropic.com/claude/sonnet" },
+      { name: "DeepSeek Coder", url: "https://www.deepseek.com/" }
+    ],
     region: "Global",
     latency: 82,
     uptime: "99.91%",

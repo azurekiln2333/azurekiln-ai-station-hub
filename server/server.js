@@ -3,8 +3,16 @@ import bcrypt from "bcryptjs";
 import cors from "cors";
 import express from "express";
 import jwt from "jsonwebtoken";
+import { escape as escapeSqlValue } from "mysql2";
 import crypto from "node:crypto";
 import { pool, query } from "./db.js";
+import {
+  decryptBackup,
+  encryptBackup,
+  fullBackupFormat,
+  fullBackupVersion,
+  validateBackupPassphrase
+} from "./encryptedBackup.js";
 import { getProbeState, runStationCheck, runStationChecks, startProbeScheduler } from "./statusProbe.js";
 
 const app = express();
@@ -16,6 +24,9 @@ const oauthClientId = process.env.OAUTH_CLIENT_ID || "";
 const oauthClientSecret = process.env.OAUTH_CLIENT_SECRET || "";
 const oauthRedirectUri = process.env.OAUTH_REDIRECT_URI || `${clientOrigin}/oauth/callback`;
 const oauthScope = process.env.OAUTH_SCOPE || "openid profile email";
+const backupFormat = "azurekiln-ai-hub-backup";
+const backupVersion = 1;
+const maxBackupStations = 1000;
 
 app.use(
   cors({
@@ -23,7 +34,7 @@ app.use(
     credentials: true
   })
 );
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "5mb" }));
 
 app.get("/api/health", async (_req, res) => {
   try {
@@ -211,6 +222,109 @@ app.delete("/api/favorites/:stationId", requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
+app.get("/api/admin/backup", requireAdmin, async (_req, res) => {
+  const rows = await query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC");
+  res.json({
+    format: backupFormat,
+    version: backupVersion,
+    exportedAt: new Date().toISOString(),
+    stations: rows.map(toBackupStation)
+  });
+});
+
+app.get("/api/admin/backup/sql", requireAdmin, async (_req, res) => {
+  const rows = await query("SELECT * FROM stations ORDER BY sort_order ASC, featured DESC, score DESC, name ASC");
+  const exportedAt = new Date().toISOString();
+  res.json({
+    exportedAt,
+    stations: rows.length,
+    sql: createSqlBackup(rows.map(toStation), exportedAt)
+  });
+});
+
+app.post("/api/admin/backup/full-encrypted", requireAdmin, async (req, res) => {
+  let passphrase;
+  try {
+    passphrase = validateBackupPassphrase(req.body?.passphrase);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const [users, stations, favorites] = await Promise.all([
+    query("SELECT id, name, email, password_hash, role, created_at FROM users ORDER BY id ASC"),
+    query("SELECT * FROM stations ORDER BY sort_order ASC, id ASC"),
+    query(
+      `SELECT u.email AS user_email, f.station_id, f.created_at
+       FROM favorites f
+       JOIN users u ON u.id = f.user_id
+       ORDER BY u.email ASC, f.station_id ASC`
+    )
+  ]);
+  const exportedAt = new Date().toISOString();
+  const payload = {
+    format: fullBackupFormat,
+    version: fullBackupVersion,
+    exportedAt,
+    tables: { users, stations, favorites }
+  };
+  const backup = await encryptBackup(payload, passphrase);
+  res.json({
+    backup,
+    exportedAt,
+    counts: { users: users.length, stations: stations.length, favorites: favorites.length }
+  });
+});
+
+app.post("/api/admin/backup/full-encrypted/import", requireAdmin, async (req, res) => {
+  let fullBackup;
+  try {
+    const payload = await decryptBackup(req.body?.backup, req.body?.passphrase);
+    fullBackup = normalizeFullBackup(payload);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await restoreFullBackup(connection, fullBackup);
+    await connection.commit();
+    res.json({ ok: true, counts: fullBackup.counts });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+app.post("/api/admin/backup/import", requireAdmin, async (req, res) => {
+  let stations;
+  try {
+    stations = normalizeBackup(req.body);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (const station of stations) {
+      await upsertStation(station, (sql, params) => connection.execute(sql, params));
+    }
+    await connection.commit();
+    res.json({ ok: true, imported: stations.length });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
 app.post("/api/admin/stations", requireAdmin, async (req, res) => {
   const station = normalizeStation(req.body);
   if (!station.sortOrder) {
@@ -287,7 +401,7 @@ async function ensureStationColumns() {
      FROM INFORMATION_SCHEMA.COLUMNS
      WHERE TABLE_SCHEMA = DATABASE()
        AND TABLE_NAME = 'stations'
-       AND COLUMN_NAME IN ('api_endpoint', 'cdk_url', 'icon_url', 'last_checked_at', 'status_error', 'sort_order', 'click_count', 'supports_checkin', 'checkin_quota')`
+       AND COLUMN_NAME IN ('api_endpoint', 'cdk_url', 'icon_url', 'last_checked_at', 'status_error', 'sort_order', 'click_count', 'supports_checkin', 'checkin_quota', 'model_links')`
   );
   const existing = new Set(columns.map((column) => column.COLUMN_NAME));
 
@@ -319,6 +433,9 @@ async function ensureStationColumns() {
   }
   if (!existing.has("checkin_quota")) {
     await query("ALTER TABLE stations ADD COLUMN checkin_quota VARCHAR(120) NOT NULL DEFAULT '' AFTER supports_checkin");
+  }
+  if (!existing.has("model_links")) {
+    await query("ALTER TABLE stations ADD COLUMN model_links JSON NULL AFTER models");
   }
 }
 
@@ -486,6 +603,7 @@ function toStation(row) {
     category: row.category,
     tags: parseJson(row.tags),
     models: parseJson(row.models),
+    modelLinks: parseModelLinks(row.model_links),
     region: row.region,
     latency: Number(row.latency),
     uptime: row.uptime,
@@ -508,6 +626,11 @@ function toStation(row) {
     useCases: parseJson(row.use_cases),
     docs: row.docs
   };
+}
+
+function toBackupStation(row) {
+  const { lastCheckedAt, statusError, ...station } = toStation(row);
+  return station;
 }
 
 function toStationStatus(row) {
@@ -538,6 +661,7 @@ function normalizeStation(input) {
     category: String(input.category || "未分类").trim(),
     tags: parseJson(input.tags),
     models: parseJson(input.models),
+    modelLinks: parseModelLinks(input.modelLinks || input.model_links),
     region: String(input.region || "Global").trim(),
     latency: Number(input.latency || 0),
     uptime: String(input.uptime || "99.9%").trim(),
@@ -565,22 +689,238 @@ function normalizeStation(input) {
   return station;
 }
 
-async function upsertStation(station) {
-  await query(
+function normalizeBackup(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("备份文件必须是 JSON 对象");
+  }
+  if (input.format !== backupFormat) {
+    throw new Error("不是 AzureKiln AI Hub 备份文件");
+  }
+  if (input.version !== backupVersion) {
+    throw new Error(`不支持的备份版本：${String(input.version ?? "未知")}`);
+  }
+  if (!Array.isArray(input.stations)) {
+    throw new Error("备份文件缺少 stations 配置列表");
+  }
+  if (input.stations.length > maxBackupStations) {
+    throw new Error(`单次最多导入 ${maxBackupStations} 个站点`);
+  }
+
+  const stations = input.stations.map((item, index) => {
+    try {
+      const station = normalizeStation(item);
+      if (!station.sortOrder) station.sortOrder = (index + 1) * 10;
+      return station;
+    } catch (error) {
+      throw new Error(`第 ${index + 1} 个站点配置无效：${error.message}`);
+    }
+  });
+  const ids = stations.map((station) => station.id);
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("备份文件包含重复的站点 ID");
+  }
+  return stations;
+}
+
+function createSqlBackup(stations, exportedAt) {
+  const columns = [
+    ["id", "id"],
+    ["name", "name"],
+    ["tagline", "tagline"],
+    ["description", "description"],
+    ["url", "url"],
+    ["api_endpoint", "apiEndpoint"],
+    ["cdk_url", "cdkUrl"],
+    ["category", "category"],
+    ["tags", "tags"],
+    ["models", "models"],
+    ["model_links", "modelLinks"],
+    ["region", "region"],
+    ["latency", "latency"],
+    ["uptime", "uptime"],
+    ["status", "status"],
+    ["security", "security"],
+    ["pricing", "pricing"],
+    ["launch_label", "launchLabel"],
+    ["icon", "icon"],
+    ["icon_url", "iconUrl"],
+    ["accent", "accent"],
+    ["featured", "featured"],
+    ["sort_order", "sortOrder"],
+    ["click_count", "clickCount"],
+    ["supports_checkin", "supportsCheckin"],
+    ["checkin_quota", "checkinQuota"],
+    ["score", "score"],
+    ["api_shape", "apiShape"],
+    ["use_cases", "useCases"],
+    ["docs", "docs"]
+  ];
+  const jsonKeys = new Set(["tags", "models", "modelLinks", "security", "useCases"]);
+  const booleanKeys = new Set(["featured", "supportsCheckin"]);
+  const columnSql = columns.map(([column]) => `\`${column}\``).join(", ");
+  const updateSql = columns
+    .slice(1)
+    .map(([column]) => `\`${column}\` = VALUES(\`${column}\`)`)
+    .join(", ");
+  const statements = stations.map((station) => {
+    const values = columns.map(([, key]) => {
+      if (jsonKeys.has(key)) return escapeSqlValue(JSON.stringify(station[key] || []));
+      if (booleanKeys.has(key)) return station[key] ? "1" : "0";
+      return escapeSqlValue(station[key] ?? "");
+    });
+    return `INSERT INTO \`stations\` (${columnSql})\nVALUES (${values.join(", ")})\nON DUPLICATE KEY UPDATE ${updateSql};`;
+  });
+
+  return [
+    "-- AzureKiln AI Hub stations configuration backup",
+    `-- Exported at: ${exportedAt}`,
+    `-- Stations: ${stations.length}`,
+    "SET NAMES utf8mb4;",
+    "START TRANSACTION;",
+    "",
+    statements.join("\n\n"),
+    "",
+    "COMMIT;",
+    ""
+  ].join("\n");
+}
+
+function normalizeFullBackup(payload) {
+  if (
+    !payload ||
+    payload.format !== fullBackupFormat ||
+    payload.version !== fullBackupVersion ||
+    !payload.tables ||
+    !Array.isArray(payload.tables.users) ||
+    !Array.isArray(payload.tables.stations) ||
+    !Array.isArray(payload.tables.favorites)
+  ) {
+    throw new Error("加密文件中的全量备份格式无效");
+  }
+  if (payload.tables.users.length > 10000 || payload.tables.stations.length > maxBackupStations) {
+    throw new Error("全量备份中的记录数量超过限制");
+  }
+
+  const users = payload.tables.users.map((row, index) => {
+    const user = {
+      name: String(row?.name || "").trim(),
+      email: String(row?.email || "").trim().toLowerCase(),
+      passwordHash: String(row?.password_hash || ""),
+      role: row?.role === "admin" ? "admin" : "user",
+      createdAt: parseBackupDate(row?.created_at, new Date())
+    };
+    if (!user.name || !user.email.includes("@") || !user.passwordHash) {
+      throw new Error(`全量备份中的第 ${index + 1} 个用户无效`);
+    }
+    return user;
+  });
+  const emails = users.map((user) => user.email);
+  if (new Set(emails).size !== emails.length) throw new Error("全量备份包含重复的用户邮箱");
+  if (!users.some((user) => user.role === "admin")) throw new Error("全量备份中至少需要一个管理员账号");
+
+  const stationRecords = payload.tables.stations.map((row, index) => {
+    try {
+      return {
+        station: normalizeStation(toStation(row)),
+        createdAt: parseBackupDate(row?.created_at, new Date()),
+        updatedAt: parseBackupDate(row?.updated_at, new Date()),
+        lastCheckedAt: parseBackupDate(row?.last_checked_at, null),
+        statusError: row?.status_error ? String(row.status_error).slice(0, 255) : null
+      };
+    } catch (error) {
+      throw new Error(`全量备份中的第 ${index + 1} 个站点无效：${error.message}`);
+    }
+  });
+  const stationIds = stationRecords.map((record) => record.station.id);
+  if (new Set(stationIds).size !== stationIds.length) throw new Error("全量备份包含重复的站点 ID");
+
+  const emailSet = new Set(emails);
+  const stationIdSet = new Set(stationIds);
+  const favorites = payload.tables.favorites.map((row, index) => {
+    const favorite = {
+      userEmail: String(row?.user_email || "").trim().toLowerCase(),
+      stationId: String(row?.station_id || "").trim(),
+      createdAt: parseBackupDate(row?.created_at, new Date())
+    };
+    if (!emailSet.has(favorite.userEmail) || !stationIdSet.has(favorite.stationId)) {
+      throw new Error(`全量备份中的第 ${index + 1} 条收藏关系无效`);
+    }
+    return favorite;
+  });
+
+  return {
+    users,
+    stationRecords,
+    favorites,
+    counts: { users: users.length, stations: stationRecords.length, favorites: favorites.length }
+  };
+}
+
+async function restoreFullBackup(connection, backup) {
+  for (const user of backup.users) {
+    await connection.execute(
+      `INSERT INTO users (name, email, password_hash, role, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name), password_hash = VALUES(password_hash), role = VALUES(role)`,
+      [user.name, user.email, user.passwordHash, user.role, user.createdAt]
+    );
+  }
+
+  for (const record of backup.stationRecords) {
+    await upsertStation(record.station, (sql, params) => connection.execute(sql, params));
+    await connection.execute(
+      `UPDATE stations
+       SET created_at = ?, updated_at = ?, last_checked_at = ?, status_error = ?
+       WHERE id = ?`,
+      [record.createdAt, record.updatedAt, record.lastCheckedAt, record.statusError, record.station.id]
+    );
+  }
+
+  for (const user of backup.users) {
+    await connection.execute(
+      `DELETE f FROM favorites f
+       JOIN users u ON u.id = f.user_id
+       WHERE u.email = ?`,
+      [user.email]
+    );
+  }
+  for (const favorite of backup.favorites) {
+    await connection.execute(
+      `INSERT INTO favorites (user_id, station_id, created_at)
+       SELECT id, ?, ? FROM users WHERE email = ?
+       ON DUPLICATE KEY UPDATE created_at = VALUES(created_at)`,
+      [favorite.stationId, favorite.createdAt, favorite.userEmail]
+    );
+  }
+
+  const [adminRows] = await connection.execute("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'");
+  if (!Number(adminRows[0]?.count)) throw new Error("恢复后没有可用的管理员账号");
+}
+
+function parseBackupDate(value, fallback) {
+  if (!value) return fallback;
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) throw new Error("备份中包含无效日期");
+  return date;
+}
+
+async function upsertStation(station, execute = query) {
+  await execute(
     `INSERT INTO stations (
-      id, name, tagline, description, url, api_endpoint, cdk_url, category, tags, models, region,
+      id, name, tagline, description, url, api_endpoint, cdk_url, category, tags, models, model_links, region,
       latency, uptime, status, security, pricing, launch_label, icon, icon_url, accent,
       featured, sort_order, click_count, supports_checkin, checkin_quota, score, api_shape, use_cases, docs
     ) VALUES (
       :id, :name, :tagline, :description, :url, :apiEndpoint, :cdkUrl, :category, :tags,
-      :models, :region, :latency, :uptime, :status,
+      :models, :modelLinks, :region, :latency, :uptime, :status,
       :security, :pricing, :launchLabel, :icon, :iconUrl, :accent,
       :featured, :sortOrder, :clickCount, :supportsCheckin, :checkinQuota, :score, :apiShape, :useCases, :docs
     )
     ON DUPLICATE KEY UPDATE
       name = VALUES(name), tagline = VALUES(tagline), description = VALUES(description),
       url = VALUES(url), api_endpoint = VALUES(api_endpoint), cdk_url = VALUES(cdk_url), category = VALUES(category), tags = VALUES(tags),
-      models = VALUES(models), region = VALUES(region), latency = VALUES(latency),
+      models = VALUES(models), model_links = VALUES(model_links), region = VALUES(region), latency = VALUES(latency),
       uptime = VALUES(uptime), status = VALUES(status), security = VALUES(security),
       pricing = VALUES(pricing), launch_label = VALUES(launch_label), icon = VALUES(icon), icon_url = VALUES(icon_url),
       accent = VALUES(accent), featured = VALUES(featured), sort_order = VALUES(sort_order),
@@ -591,10 +931,31 @@ async function upsertStation(station) {
       ...station,
       tags: JSON.stringify(station.tags),
       models: JSON.stringify(station.models),
+      modelLinks: JSON.stringify(station.modelLinks),
       security: JSON.stringify(station.security),
       useCases: JSON.stringify(station.useCases),
       featured: station.featured ? 1 : 0,
       supportsCheckin: station.supportsCheckin ? 1 : 0
     }
   );
+}
+
+function parseModelLinks(value) {
+  return parseJson(value)
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const name = String(item.name || "").trim();
+      const url = normalizeExternalUrl(item.url);
+      return name && url ? { name, url } : null;
+    })
+    .filter(Boolean);
+}
+
+function normalizeExternalUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
+  } catch {
+    return "";
+  }
 }

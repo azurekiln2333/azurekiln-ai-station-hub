@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS stations (
   category VARCHAR(80) NOT NULL,
   tags JSON NOT NULL,
   models JSON NOT NULL,
+  model_links JSON NOT NULL,
   region VARCHAR(80) NOT NULL,
   latency INT UNSIGNED NOT NULL DEFAULT 0,
   uptime VARCHAR(40) NOT NULL,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowLeft,
@@ -8,8 +8,11 @@ import {
   Code2,
   Copy,
   DatabaseZap,
+  Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Filter,
   Gift,
   GripVertical,
@@ -32,6 +35,7 @@ import {
   Star,
   TerminalSquare,
   Trash2,
+  Upload,
   UserCircle,
   WandSparkles,
   X,
@@ -73,6 +77,7 @@ function createEmptyStation() {
     category: "API 接入",
     tags: [],
     models: [],
+    modelLinks: [],
     region: "Global",
     latency: 100,
     uptime: "99.9%",
@@ -428,6 +433,63 @@ function App() {
     }
   }
 
+  async function exportConfiguration() {
+    const backup = await api("/api/admin/backup");
+    const timestamp = backup.exportedAt.replaceAll(":", "-").replaceAll(".", "-");
+    downloadJsonFile(backup, `azurekiln-ai-hub-backup-${timestamp}.json`);
+    showToast(`已导出 ${backup.stations.length} 个站点配置`);
+  }
+
+  async function exportSqlConfiguration() {
+    const backup = await api("/api/admin/backup/sql");
+    const timestamp = backup.exportedAt.replaceAll(":", "-").replaceAll(".", "-");
+    downloadTextFile(
+      backup.sql,
+      `azurekiln-ai-hub-stations-${timestamp}.sql`,
+      "application/sql;charset=utf-8"
+    );
+    showToast(`已导出 ${backup.stations} 个站点的 SQL`);
+  }
+
+  async function exportEncryptedConfiguration(passphrase) {
+    const result = await api("/api/admin/backup/full-encrypted", {
+      method: "POST",
+      body: JSON.stringify({ passphrase })
+    });
+    const timestamp = result.exportedAt.replaceAll(":", "-").replaceAll(".", "-");
+    downloadTextFile(
+      JSON.stringify(result.backup, null, 2),
+      `azurekiln-ai-hub-full-${timestamp}.akhub`,
+      "application/json;charset=utf-8"
+    );
+    showToast(
+      `全量备份已加密：${result.counts.users} 个用户、${result.counts.stations} 个站点、${result.counts.favorites} 条收藏`
+    );
+  }
+
+  async function importConfiguration(backup) {
+    const result = await api("/api/admin/backup/import", {
+      method: "POST",
+      body: JSON.stringify(backup)
+    });
+    await refreshStations();
+    showToast(`已导入 ${result.imported} 个站点配置`);
+  }
+
+  async function importEncryptedConfiguration(backup, passphrase) {
+    const result = await api("/api/admin/backup/full-encrypted/import", {
+      method: "POST",
+      body: JSON.stringify({ backup, passphrase })
+    });
+    clearSession();
+    setUser(null);
+    setFavorites([]);
+    setView("login");
+    showToast(
+      `已恢复 ${result.counts.users} 个用户、${result.counts.stations} 个站点和 ${result.counts.favorites} 条收藏，请重新登录`
+    );
+  }
+
   async function copyEndpoint(station) {
     try {
       await navigator.clipboard.writeText(station.apiEndpoint || station.url);
@@ -507,6 +569,12 @@ function App() {
             saveStation={saveStation}
             deleteStation={deleteStation}
             reorderStations={reorderStations}
+            exportConfiguration={exportConfiguration}
+            exportSqlConfiguration={exportSqlConfiguration}
+            exportEncryptedConfiguration={exportEncryptedConfiguration}
+            importConfiguration={importConfiguration}
+            importEncryptedConfiguration={importEncryptedConfiguration}
+            notify={showToast}
             refreshStationStatuses={refreshStationStatuses}
             statusRefreshing={statusRefreshing}
             probeInfo={probeInfo}
@@ -957,7 +1025,7 @@ function DetailView({
           </div>
         </section>
 
-        <InfoPanel title="模型兼容" items={station.models} icon={<CheckCircle2 size={18} />} />
+        <ModelCompatibilityPanel models={station.models} modelLinks={station.modelLinks} />
         <InfoPanel title="安全与治理" items={station.security} icon={<ShieldCheck size={18} />} />
 
         <section className="panel-card">
@@ -1002,6 +1070,34 @@ function InfoPanel({ title, items, icon }) {
             <span>{item}</span>
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+function ModelCompatibilityPanel({ models = [], modelLinks = [] }) {
+  const linksByName = new Map(modelLinks.map((item) => [item.name, item.url]));
+  const names = [...new Set([...models, ...modelLinks.map((item) => item.name)])];
+
+  return (
+    <section className="panel-card">
+      <h2>模型兼容</h2>
+      <div className="list-stack">
+        {names.map((name) => {
+          const officialUrl = linksByName.get(name);
+          return (
+            <div className="list-item model-list-item" key={name}>
+              <CheckCircle2 size={18} />
+              <span>{name}</span>
+              {officialUrl && (
+                <a href={officialUrl} target="_blank" rel="noreferrer" aria-label={`访问 ${name} 官网`}>
+                  官网
+                  <ExternalLink size={15} />
+                </a>
+              )}
+            </div>
+          );
+        })}
       </div>
     </section>
   );
@@ -1150,6 +1246,12 @@ function AdminView({
   saveStation,
   deleteStation,
   reorderStations,
+  exportConfiguration,
+  exportSqlConfiguration,
+  exportEncryptedConfiguration,
+  importConfiguration,
+  importEncryptedConfiguration,
+  notify,
   refreshStationStatuses,
   statusRefreshing,
   probeInfo,
@@ -1157,7 +1259,12 @@ function AdminView({
 }) {
   const [editing, setEditing] = useState(() => createEmptyStation());
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [draggingStationId, setDraggingStationId] = useState("");
+  const [encryptedBackupRequest, setEncryptedBackupRequest] = useState(null);
+  const backupInputRef = useRef(null);
+  const encryptedBackupInputRef = useRef(null);
 
   if (!user) {
     return (
@@ -1213,6 +1320,70 @@ function AdminView({
     reorderStations(nextIds);
   }
 
+  async function handleExport() {
+    setExporting(true);
+    try {
+      await exportConfiguration();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleSqlExport() {
+    setExporting(true);
+    try {
+      await exportSqlConfiguration();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleImport(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setImporting(true);
+    try {
+      const backup = JSON.parse(await file.text());
+      if (
+        backup?.format !== "azurekiln-ai-hub-backup" ||
+        backup.version !== 1 ||
+        !Array.isArray(backup.stations)
+      ) {
+        throw new Error("所选文件不是有效的 AzureKiln AI Hub 备份");
+      }
+      const confirmed = window.confirm(
+        `将导入 ${backup.stations.length} 个站点配置。同 ID 站点会被覆盖，其他现有站点会保留。是否继续？`
+      );
+      if (confirmed) await importConfiguration(backup);
+    } catch (error) {
+      notify(error instanceof SyntaxError ? "备份文件不是有效的 JSON" : error.message);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function handleEncryptedImportFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup?.format !== "azurekiln-ai-hub-encrypted-backup" || backup.version !== 1) {
+        throw new Error("所选文件不是有效的 AzureKiln 加密备份");
+      }
+      setEncryptedBackupRequest({ mode: "import", backup });
+    } catch (error) {
+      notify(error instanceof SyntaxError ? "加密备份文件不是有效的 JSON" : error.message);
+    }
+  }
+
   return (
     <section className="admin-layout">
       <div className="results-header">
@@ -1221,6 +1392,53 @@ function AdminView({
           <p>新增、编辑、删除中转站。所有改动写入 MySQL 的 stations 表。</p>
         </div>
         <div className="admin-header-actions">
+          <input
+            ref={backupInputRef}
+            className="visually-hidden"
+            type="file"
+            accept="application/json,.json"
+            onChange={handleImport}
+          />
+          <input
+            ref={encryptedBackupInputRef}
+            className="visually-hidden"
+            type="file"
+            accept=".akhub,application/json"
+            onChange={handleEncryptedImportFile}
+          />
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+            disabled={importing}
+          >
+            <Upload size={18} />
+            {importing ? "导入中..." : "导入配置"}
+          </button>
+          <button className="secondary-button" type="button" onClick={handleExport} disabled={exporting}>
+            <Download size={18} />
+            {exporting ? "导出中..." : "导出 JSON"}
+          </button>
+          <button className="secondary-button" type="button" onClick={handleSqlExport} disabled={exporting}>
+            <DatabaseZap size={18} />
+            {exporting ? "导出中..." : "导出 SQL"}
+          </button>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => setEncryptedBackupRequest({ mode: "export" })}
+          >
+            <ShieldCheck size={18} />
+            全量加密导出
+          </button>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => encryptedBackupInputRef.current?.click()}
+          >
+            <Upload size={18} />
+            恢复加密备份
+          </button>
           <button className="secondary-button" onClick={() => refreshStationStatuses(true)} disabled={statusRefreshing}>
             {statusRefreshing ? "检测中..." : "立即检测延迟"}
           </button>
@@ -1230,6 +1448,16 @@ function AdminView({
           </button>
         </div>
       </div>
+
+      {encryptedBackupRequest && (
+        <EncryptedBackupDialog
+          mode={encryptedBackupRequest.mode}
+          onClose={() => setEncryptedBackupRequest(null)}
+          onExport={exportEncryptedConfiguration}
+          onImport={(passphrase) => importEncryptedConfiguration(encryptedBackupRequest.backup, passphrase)}
+          notify={notify}
+        />
+      )}
 
       <div className="probe-strip compact">
         <div>
@@ -1280,6 +1508,10 @@ function AdminView({
           </div>
           <AdminInput label="标签（逗号分隔）" value={editing.tags.join(", ")} onChange={(value) => setEditing({ ...editing, tags: splitList(value) })} />
           <AdminInput label="模型（逗号分隔）" value={editing.models.join(", ")} onChange={(value) => setEditing({ ...editing, models: splitList(value) })} />
+          <ModelLinksEditor
+            items={editing.modelLinks || []}
+            onChange={(modelLinks) => setEditing({ ...editing, modelLinks })}
+          />
           <AdminInput label="安全能力（逗号分隔）" value={editing.security.join(", ")} onChange={(value) => setEditing({ ...editing, security: splitList(value) })} />
           <AdminInput label="使用场景（逗号分隔）" value={editing.useCases.join(", ")} onChange={(value) => setEditing({ ...editing, useCases: splitList(value) })} />
           <div className="admin-form-row">
@@ -1373,6 +1605,113 @@ function AdminView({
   );
 }
 
+function EncryptedBackupDialog({ mode, onClose, onExport, onImport, notify }) {
+  const [passphrase, setPassphrase] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [showPassphrase, setShowPassphrase] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const exporting = mode === "export";
+
+  async function submit(event) {
+    event.preventDefault();
+    if (passphrase.length < 12) {
+      notify("备份密码至少需要 12 个字符");
+      return;
+    }
+    if (exporting && passphrase !== confirmation) {
+      notify("两次输入的备份密码不一致");
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      if (exporting) await onExport(passphrase);
+      else await onImport(passphrase);
+      onClose();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setProcessing(false);
+    }
+  }
+
+  return (
+    <div
+      className="dialog-backdrop"
+      role="presentation"
+      onMouseDown={(event) => event.target === event.currentTarget && !processing && onClose()}
+    >
+      <section className="encrypted-backup-dialog" role="dialog" aria-modal="true" aria-labelledby="backup-dialog-title">
+        <div className="dialog-header">
+          <div>
+            <span className="dialog-icon"><ShieldCheck size={20} /></span>
+            <div>
+              <h2 id="backup-dialog-title">{exporting ? "全量加密导出" : "恢复加密备份"}</h2>
+              <p>
+                {exporting
+                  ? "备份包含站点、用户密码哈希和收藏关系。备份密码不会保存在服务器。"
+                  : "恢复会合并用户和站点，并替换备份内用户的收藏关系。完成后需要重新登录。"}
+              </p>
+            </div>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} disabled={processing} aria-label="关闭" title="关闭">
+            <X size={18} />
+          </button>
+        </div>
+        <form className="encrypted-backup-form" onSubmit={submit}>
+          <label>
+            备份密码
+            <div className="secure-password-field">
+              <input
+                autoFocus
+                type={showPassphrase ? "text" : "password"}
+                value={passphrase}
+                minLength={12}
+                maxLength={200}
+                autoComplete="new-password"
+                onChange={(event) => setPassphrase(event.target.value)}
+                required
+              />
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setShowPassphrase((value) => !value)}
+                aria-label={showPassphrase ? "隐藏备份密码" : "显示备份密码"}
+                title={showPassphrase ? "隐藏备份密码" : "显示备份密码"}
+              >
+                {showPassphrase ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+          </label>
+          {exporting && (
+            <label>
+              确认备份密码
+              <input
+                type={showPassphrase ? "text" : "password"}
+                value={confirmation}
+                minLength={12}
+                maxLength={200}
+                autoComplete="new-password"
+                onChange={(event) => setConfirmation(event.target.value)}
+                required
+              />
+            </label>
+          )}
+          <div className="dialog-actions">
+            <button className="secondary-button" type="button" onClick={onClose} disabled={processing}>
+              取消
+            </button>
+            <button className="primary-button" type="submit" disabled={processing}>
+              {exporting ? <Download size={18} /> : <Upload size={18} />}
+              {processing ? "处理中..." : exporting ? "加密并下载" : "解密并恢复"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
 function AdminInput({ label, value, onChange, type = "text", required = false }) {
   return (
     <label>
@@ -1403,6 +1742,56 @@ function AdminTextarea({ label, value, onChange }) {
       {label}
       <textarea value={value} onChange={(event) => onChange(event.target.value)} />
     </label>
+  );
+}
+
+function ModelLinksEditor({ items, onChange }) {
+  function updateItem(index, field, value) {
+    onChange(items.map((item, itemIndex) => (itemIndex === index ? { ...item, [field]: value } : item)));
+  }
+
+  return (
+    <fieldset className="model-links-editor">
+      <legend>模型官网</legend>
+      <div className="model-links-list">
+        {items.map((item, index) => (
+          <div className="model-link-row" key={index}>
+            <input
+              value={item.name}
+              placeholder="模型名称"
+              aria-label={`模型名称 ${index + 1}`}
+              required
+              onChange={(event) => updateItem(index, "name", event.target.value)}
+            />
+            <input
+              type="url"
+              value={item.url}
+              placeholder="https://official.example.com"
+              aria-label={`模型官网地址 ${index + 1}`}
+              required
+              onChange={(event) => updateItem(index, "url", event.target.value)}
+            />
+            <button
+              className="icon-button danger"
+              type="button"
+              aria-label={`删除模型官网 ${index + 1}`}
+              title="删除模型官网"
+              onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
+            >
+              <Trash2 size={17} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <button
+        className="secondary-button compact model-link-add"
+        type="button"
+        onClick={() => onChange([...items, { name: "", url: "" }])}
+      >
+        <Plus size={17} />
+        添加模型官网
+      </button>
+    </fieldset>
   );
 }
 
@@ -1444,6 +1833,22 @@ function Footer() {
       <p>用于发现、评估、收藏并直达 AI 中转站的工作台。</p>
     </footer>
   );
+}
+
+function downloadJsonFile(data, filename) {
+  downloadTextFile(JSON.stringify(data, null, 2), filename, "application/json;charset=utf-8");
+}
+
+function downloadTextFile(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function readJson(key, fallback) {
