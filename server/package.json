@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "db:seed": "node seed.js"
+    "db:seed": "node seed.js",
+    "db:sync": "node sync-seed.js",
+    "db:sync:apply": "node sync-seed.js --apply"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

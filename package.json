@@ -12,6 +12,8 @@
     "dev:server": "npm run dev -w server",
     "start": "npm run start -w server",
     "db:seed": "npm run db:seed -w server",
+    "db:sync": "npm run db:sync -w server",
+    "db:sync:apply": "npm run db:sync:apply -w server",
     "build": "npm run build -w web",
     "preview": "npm run preview -w web"
   },
