@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Bookmark,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
   DatabaseZap,
@@ -14,7 +15,9 @@ import {
   Eye,
   EyeOff,
   Filter,
+  Flame,
   Gift,
+  GitCompare,
   GripVertical,
   Heart,
   History,
@@ -24,16 +27,22 @@ import {
   ListFilter,
   LogIn,
   LogOut,
+  MessageSquare,
   MessagesSquare,
+  Moon,
   MousePointerClick,
   Network,
   Plus,
   Search,
+  Send,
   ServerCog,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
+  Sun,
   TerminalSquare,
+  ThumbsUp,
   Trash2,
   Upload,
   UserCircle,
@@ -123,6 +132,16 @@ function App() {
   const [probeInfo, setProbeInfo] = useState(null);
   const [statusRefreshing, setStatusRefreshing] = useState(false);
   const [checkingStationIds, setCheckingStationIds] = useState([]);
+  const [userVotes, setUserVotes] = useState([]);
+  const [adminSubmissions, setAdminSubmissions] = useState([]);
+  const [compareIds, setCompareIds] = useState([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [submissionOpen, setSubmissionOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    const stored = localStorage.getItem("azurekiln:theme");
+    if (stored === "dark" || stored === "light") return stored;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
 
   useEffect(() => {
     refreshStations();
@@ -138,10 +157,45 @@ function App() {
   useEffect(() => {
     if (user) {
       refreshFavorites();
+      refreshVotes();
     } else {
       setFavorites([]);
+      setUserVotes([]);
     }
   }, [user]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("azurekiln:theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    function syncFromHash() {
+      if (window.location.pathname === "/oauth/callback") return;
+      const hash = window.location.hash.replace(/^#/, "");
+      if (hash.startsWith("/tool/")) {
+        const stationId = decodeURIComponent(hash.slice("/tool/".length));
+        setSelectedStationId(stationId);
+        saveRecent(stationId);
+        setView("detail");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else if (hash.startsWith("/board/")) {
+        setActiveBoard(decodeURIComponent(hash.slice("/board/".length)));
+        setView("explore");
+      } else if (hash.startsWith("/favorites")) {
+        setView("favorites");
+      } else if (hash.startsWith("/admin")) {
+        setView("admin");
+      } else if (hash.startsWith("/login")) {
+        setView("login");
+      } else {
+        setView("explore");
+      }
+    }
+    window.addEventListener("hashchange", syncFromHash);
+    syncFromHash();
+    return () => window.removeEventListener("hashchange", syncFromHash);
+  }, []);
 
   useEffect(() => {
     if (apiError) return undefined;
@@ -194,6 +248,13 @@ function App() {
       );
     });
   }, [activeTags, boardStations, category, query]);
+
+  useEffect(() => {
+    document.title =
+      view === "detail" && selectedStation
+        ? `${selectedStation.name} - AzureKiln AI Hub`
+        : "AzureKiln AI Hub · AI 导航站";
+  }, [view, selectedStation]);
 
   async function refreshStations() {
     setLoading(true);
@@ -274,6 +335,47 @@ function App() {
     }
   }
 
+  async function refreshVotes() {
+    try {
+      const data = await api("/api/votes");
+      setUserVotes(data.stationIds);
+    } catch {
+      // 点赞记录加载失败不影响浏览
+    }
+  }
+
+  async function refreshSubmissions() {
+    try {
+      const data = await api("/api/admin/submissions");
+      setAdminSubmissions(data.submissions);
+    } catch {
+      // 投稿列表加载失败不阻断后台
+    }
+  }
+
+  async function reviewSubmission(id, action) {
+    try {
+      const result = await api(`/api/admin/submissions/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ action })
+      });
+      await refreshSubmissions();
+      if (action === "approve") {
+        await refreshStations();
+        await refreshBoards();
+      }
+      showToast(
+        action === "approve"
+          ? result.duplicate
+            ? "该链接已收录，投稿已标记通过"
+            : "已通过投稿并收录站点"
+          : "已拒绝该投稿"
+      );
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
   function showToast(message) {
     setToast(message);
     window.clearTimeout(showToast.timer);
@@ -289,10 +391,90 @@ function App() {
   }
 
   function openDetail(stationId) {
-    setSelectedStationId(stationId);
-    saveRecent(stationId);
-    setView("detail");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const target = `#/tool/${stationId}`;
+    if (window.location.hash === target) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    window.location.hash = target;
+  }
+
+  const viewHashes = { explore: "#/", favorites: "#/favorites", login: "#/login", admin: "#/admin" };
+
+  function setViewWithHash(target) {
+    const hash = viewHashes[target];
+    if (hash === undefined || window.location.hash === hash) {
+      setView(target);
+      return;
+    }
+    window.location.hash = hash;
+  }
+
+  function setActiveBoardWithHash(slug) {
+    const target = slug === "全部" ? "#/" : `#/board/${slug}`;
+    if (window.location.hash === target) {
+      setActiveBoard(slug);
+      return;
+    }
+    window.location.hash = target;
+  }
+
+  async function toggleVote(stationId) {
+    if (!user) {
+      setViewWithHash("login");
+      showToast("请先登录后再点赞站点");
+      return;
+    }
+    try {
+      const data = await api(`/api/stations/${stationId}/vote`, { method: "POST" });
+      const applyVote = (station) => (station.id === stationId ? { ...station, votes: data.votes } : station);
+      setStations((current) => current.map(applyVote));
+      setFavorites((current) => current.map(applyVote));
+      setUserVotes((current) =>
+        data.voted ? [...new Set([...current, stationId])] : current.filter((id) => id !== stationId)
+      );
+      showToast(data.voted ? "已点赞" : "已取消点赞");
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  async function shareStation(station) {
+    const shareData = { title: `${station.name} - AzureKiln AI Hub`, url: window.location.href };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        return;
+      }
+      throw new Error("share-unsupported");
+    } catch (error) {
+      if (error?.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast("分享链接已复制");
+      } catch {
+        showToast("复制失败，请手动复制地址");
+      }
+    }
+  }
+
+  function toggleCompare(stationId) {
+    setCompareIds((current) => {
+      if (current.includes(stationId)) return current.filter((id) => id !== stationId);
+      if (current.length >= 3) {
+        showToast("最多同时对比 3 个站点");
+        return current;
+      }
+      return [...current, stationId];
+    });
+  }
+
+  async function submitSubmission(form) {
+    await api("/api/submissions", {
+      method: "POST",
+      body: JSON.stringify(form)
+    });
+    showToast("投稿已提交，等待管理员审核");
   }
 
   async function toggleFavorite(stationId) {
@@ -332,6 +514,27 @@ function App() {
       setUser(session.user);
       setView(session.user.role === "admin" ? "admin" : "explore");
       showToast(session.user.role === "admin" ? "管理员登录成功" : "登录成功");
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  async function register(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    try {
+      const session = await api("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          name: String(form.get("name") || "").trim(),
+          email: String(form.get("email") || "").trim(),
+          password: String(form.get("password") || "")
+        })
+      });
+      storeSession(session);
+      setUser(session.user);
+      setView("explore");
+      showToast("注册成功，欢迎加入");
     } catch (error) {
       showToast(error.message);
     }
@@ -532,7 +735,7 @@ function App() {
     setFavorites([]);
     setView("login");
     showToast(
-      `已恢复 ${result.counts.users} 个用户、${result.counts.stations} 个站点和 ${result.counts.favorites} 条收藏，请重新登录`
+      `已恢复 ${result.counts.users} 个用户、${result.counts.stations} 个站点、${result.counts.favorites} 条收藏、${result.counts.comments} 条评论，请重新登录`
     );
   }
 
@@ -547,10 +750,18 @@ function App() {
 
   return (
     <div className="app-shell">
-      <Header view={view} setView={setView} user={user} logout={logout} favoriteCount={favorites.length} />
+      <Header
+        view={view}
+        setView={setViewWithHash}
+        user={user}
+        logout={logout}
+        favoriteCount={favorites.length}
+        theme={theme}
+        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+      />
       <main className="main-layout">
         {apiError && <ApiNotice message={apiError} onRetry={refreshStations} />}
-        {loading && <div className="loading-card">正在从 MySQL API 加载中转站...</div>}
+        {loading && <div className="loading-card">正在加载站点...</div>}
         {!loading && !apiError && view === "explore" && (
           <ExploreView
             activeTags={activeTags}
@@ -567,25 +778,36 @@ function App() {
             probeInfo={probeInfo}
             statusRefreshing={statusRefreshing}
             checkingStationIds={checkingStationIds}
+            userVotes={userVotes}
             setActiveTags={setActiveTags}
-            setActiveBoard={setActiveBoard}
+            setActiveBoard={setActiveBoardWithHash}
             setCategory={setCategory}
             setQuery={setQuery}
             toggleFavorite={toggleFavorite}
             toggleTag={toggleTag}
+            toggleVote={toggleVote}
             openDetail={openDetail}
             directLaunch={directLaunch}
             copyEndpoint={copyEndpoint}
             refreshStationStatuses={refreshStationStatuses}
             refreshStationStatus={refreshStationStatus}
+            onSubmitStation={() => setSubmissionOpen(true)}
           />
         )}
         {!loading && !apiError && view === "detail" && selectedStation && (
           <DetailView
             station={selectedStation}
+            user={user}
+            notify={showToast}
             isFavorite={favoriteIds.includes(selectedStation.id)}
-            onBack={() => setView("explore")}
+            isVoted={userVotes.includes(selectedStation.id)}
+            inCompare={compareIds.includes(selectedStation.id)}
+            onBack={() => setViewWithHash("explore")}
             onFavorite={() => toggleFavorite(selectedStation.id)}
+            onVote={() => toggleVote(selectedStation.id)}
+            onShare={() => shareStation(selectedStation)}
+            onCompare={() => toggleCompare(selectedStation.id)}
+            onRequireLogin={() => setViewWithHash("login")}
             directLaunch={directLaunch}
             isCheckingLatency={checkingStationIds.includes(selectedStation.id)}
             onRefreshLatency={() => refreshStationStatus(selectedStation.id)}
@@ -608,13 +830,17 @@ function App() {
             openDetail={openDetail}
             directLaunch={directLaunch}
             toggleFavorite={toggleFavorite}
-            setView={setView}
+            toggleVote={toggleVote}
+            userVotes={userVotes}
+            setView={setViewWithHash}
             checkingStationIds={checkingStationIds}
             refreshStationStatus={refreshStationStatus}
             copyEndpoint={copyEndpoint}
           />
         )}
-        {view === "login" && <LoginView login={login} startOAuthLogin={startOAuthLogin} setView={setView} />}
+        {view === "login" && (
+          <LoginView login={login} register={register} startOAuthLogin={startOAuthLogin} setView={setViewWithHash} />
+        )}
         {view === "oauth-callback" && <OAuthCallbackView />}
         {!loading && !apiError && view === "admin" && (
           <AdminView
@@ -635,18 +861,43 @@ function App() {
             refreshStationStatuses={refreshStationStatuses}
             statusRefreshing={statusRefreshing}
             probeInfo={probeInfo}
-            setView={setView}
+            setView={setViewWithHash}
+            adminSubmissions={adminSubmissions}
+            reviewSubmission={reviewSubmission}
           />
         )}
       </main>
-      <MobileNav view={view} setView={setView} favoriteCount={favorites.length} isAdmin={user?.role === "admin"} />
+      <MobileNav view={view} setView={setViewWithHash} favoriteCount={favorites.length} isAdmin={user?.role === "admin"} />
       <Footer />
+      {compareIds.length > 0 && (
+        <CompareTray
+          stations={compareIds.map((id) => stations.find((station) => station.id === id)).filter(Boolean)}
+          onOpen={() => setCompareOpen(true)}
+          onClear={() => setCompareIds([])}
+          onRemove={toggleCompare}
+        />
+      )}
+      {compareOpen && (
+        <CompareDialog
+          stations={compareIds.map((id) => stations.find((station) => station.id === id)).filter(Boolean)}
+          onClose={() => setCompareOpen(false)}
+          onRemove={toggleCompare}
+        />
+      )}
+      {submissionOpen && (
+        <SubmissionDialog
+          boards={boards}
+          onClose={() => setSubmissionOpen(false)}
+          onSubmit={submitSubmission}
+          notify={showToast}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
 
-function Header({ view, setView, user, logout, favoriteCount }) {
+function Header({ view, setView, user, logout, favoriteCount, theme, onToggleTheme }) {
   return (
     <header className="topbar">
       <div className="topbar-inner">
@@ -668,6 +919,14 @@ function Header({ view, setView, user, logout, favoriteCount }) {
           )}
         </nav>
         <div className="header-actions">
+          <button
+            className="icon-button"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+            title={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
+          >
+            {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
           {user ? (
             <>
               <button className="user-pill" onClick={() => setView(user.role === "admin" ? "admin" : "favorites")}>
@@ -726,21 +985,48 @@ function ExploreView({
   stations,
   probeInfo,
   statusRefreshing,
+  userVotes,
   setActiveTags,
   setActiveBoard,
   setCategory,
   setQuery,
   toggleFavorite,
   toggleTag,
+  toggleVote,
   openDetail,
   directLaunch,
   copyEndpoint,
   refreshStationStatuses,
   checkingStationIds,
-  refreshStationStatus
+  refreshStationStatus,
+  onSubmitStation
 }) {
+  const searchInputRef = useRef(null);
   const featured = filteredStations.find((station) => station.featured) || filteredStations[0];
   const rest = filteredStations.filter((station) => station.id !== featured?.id);
+  const hotStations = useMemo(() => [...stations].sort((a, b) => b.clickCount - a.clickCount).slice(0, 6), [stations]);
+  const newestStations = useMemo(
+    () =>
+      [...stations]
+        .filter((station) => station.createdAt)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        .slice(0, 6),
+    [stations]
+  );
+
+  useEffect(() => {
+    function onKeyDown(event) {
+      const target = event.target;
+      const typing =
+        target instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
+      if (event.key === "/" && !typing) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   return (
     <>
@@ -801,9 +1087,10 @@ function ExploreView({
         <div className="search-box">
           <Search size={20} />
           <input
+            ref={searchInputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索站点、模型、标签、地区..."
+            placeholder="搜索站点、模型、标签、地区...（按 / 快速聚焦）"
           />
         </div>
         <div className="category-row">
@@ -849,14 +1136,54 @@ function ExploreView({
         </section>
       )}
 
+      {hotStations.length > 0 && (
+        <section className="rank-section">
+          <div className="section-title inline">
+            <Flame size={18} />
+            <span>热门站点</span>
+          </div>
+          <div className="mini-card-row">
+            {hotStations.map((station) => (
+              <button className="mini-card" key={station.id} onClick={() => openDetail(station.id)}>
+                <strong>{station.name}</strong>
+                <span>{formatClickCount(station.clickCount)} 次访问 · {station.tagline}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {newestStations.length > 0 && (
+        <section className="rank-section">
+          <div className="section-title inline">
+            <Clock size={18} />
+            <span>最新收录</span>
+          </div>
+          <div className="mini-card-row">
+            {newestStations.map((station) => (
+              <button className="mini-card" key={station.id} onClick={() => openDetail(station.id)}>
+                <strong>{station.name}</strong>
+                <span>{formatDateShort(station.createdAt)} 收录 · {station.tagline}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="results-header">
         <div>
           <h2>站点目录</h2>
           <p>当前匹配 {filteredStations.length} 个站点</p>
         </div>
-        <div className="view-tools">
-          <ListFilter size={18} />
-          <span>按综合评分排序</span>
+        <div className="results-actions">
+          <button className="secondary-button compact" onClick={onSubmitStation}>
+            <Plus size={16} />
+            投稿收录
+          </button>
+          <div className="view-tools">
+            <ListFilter size={18} />
+            <span>按综合评分排序</span>
+          </div>
         </div>
       </section>
 
@@ -869,7 +1196,9 @@ function ExploreView({
               station={featured}
               featured
               isFavorite={favoriteIds.includes(featured.id)}
+              isVoted={userVotes.includes(featured.id)}
               onFavorite={() => toggleFavorite(featured.id)}
+              onVote={() => toggleVote(featured.id)}
               onOpen={() => openDetail(featured.id)}
               onLaunch={() => directLaunch(featured)}
               onCopyEndpoint={() => copyEndpoint(featured)}
@@ -882,7 +1211,9 @@ function ExploreView({
               key={station.id}
               station={station}
               isFavorite={favoriteIds.includes(station.id)}
+              isVoted={userVotes.includes(station.id)}
               onFavorite={() => toggleFavorite(station.id)}
+              onVote={() => toggleVote(station.id)}
               onOpen={() => openDetail(station.id)}
               onLaunch={() => directLaunch(station)}
               onCopyEndpoint={() => copyEndpoint(station)}
@@ -900,7 +1231,9 @@ function StationCard({
   station,
   featured = false,
   isFavorite,
+  isVoted = false,
   onFavorite,
+  onVote,
   onOpen,
   onLaunch,
   onCopyEndpoint,
@@ -924,6 +1257,15 @@ function StationCard({
               {station.supportsCheckin && station.checkinQuota && <span>{station.checkinQuota}</span>}
             </span>
           )}
+          <button
+            className={`vote-badge ${isVoted ? "voted" : ""}`}
+            onClick={onVote}
+            aria-label={isVoted ? "取消点赞" : "点赞站点"}
+            title={isVoted ? "取消点赞" : "点赞站点"}
+          >
+            <ThumbsUp size={15} />
+            {station.votes ?? 0}
+          </button>
           <span className="click-badge" title="点击量">
             <MousePointerClick size={15} />
             {formatClickCount(station.clickCount)}
@@ -1038,9 +1380,17 @@ function LatencyRefreshButton({ isChecking = false, onClick }) {
 
 function DetailView({
   station,
+  user,
+  notify,
   isFavorite,
+  isVoted = false,
+  inCompare = false,
   onBack,
   onFavorite,
+  onVote,
+  onShare,
+  onCompare,
+  onRequireLogin,
   directLaunch,
   related,
   openDetail,
@@ -1090,6 +1440,21 @@ function DetailView({
             <Heart size={18} fill={isFavorite ? "currentColor" : "none"} />
             {isFavorite ? "已收藏" : "加入收藏"}
           </button>
+          <button className={`secondary-button full ${isVoted ? "saved" : ""}`} onClick={onVote}>
+            <ThumbsUp size={18} />
+            {isVoted ? "已点赞" : "点赞支持"}
+            <span className="launch-count">{station.votes ?? 0}</span>
+          </button>
+          <div className="launch-split">
+            <button className="secondary-button full" onClick={onShare}>
+              <Share2 size={18} />
+              分享
+            </button>
+            <button className={`secondary-button full ${inCompare ? "saved" : ""}`} onClick={onCompare}>
+              <GitCompare size={18} />
+              {inCompare ? "移出对比" : "加入对比"}
+            </button>
+          </div>
         </aside>
       </div>
 
@@ -1151,6 +1516,8 @@ function DetailView({
           </section>
         )}
       </div>
+
+      <CommentsPanel station={station} user={user} notify={notify} onRequireLogin={onRequireLogin} />
 
       {related.length > 0 && (
         <section className="related-section">
@@ -1220,6 +1587,8 @@ function FavoritesView({
   openDetail,
   directLaunch,
   toggleFavorite,
+  toggleVote,
+  userVotes,
   setView,
   checkingStationIds,
   refreshStationStatus,
@@ -1278,7 +1647,9 @@ function FavoritesView({
                 key={station.id}
                 station={station}
                 isFavorite
+                isVoted={userVotes.includes(station.id)}
                 onFavorite={() => toggleFavorite(station.id)}
+                onVote={() => toggleVote(station.id)}
                 onOpen={() => openDetail(station.id)}
                 onLaunch={() => directLaunch(station)}
                 onCopyEndpoint={() => copyEndpoint(station)}
@@ -1293,38 +1664,69 @@ function FavoritesView({
   );
 }
 
-function LoginView({ login, startOAuthLogin, setView }) {
+function LoginView({ login, register, startOAuthLogin, setView }) {
   const [showPassword, setShowPassword] = useState(false);
+  const [mode, setMode] = useState("login");
+  const isLogin = mode === "login";
   return (
     <section className="login-page">
-      <form className="login-card" onSubmit={login}>
+      <form className="login-card" onSubmit={isLogin ? login : register}>
         <button type="button" className="close-login" onClick={() => setView("explore")} aria-label="关闭登录">
           <X size={18} />
         </button>
         <div className="login-brand">
           <span className="brand-mark">AK</span>
-          <h1>欢迎回来</h1>
-          <p>管理员账号会进入管理后台；普通账号进入收藏和浏览体验。</p>
+          <h1>{isLogin ? "欢迎回来" : "创建账号"}</h1>
+          <p>
+            {isLogin
+              ? "管理员账号会进入管理后台；普通账号进入收藏和浏览体验。"
+              : "注册后可以收藏、点赞和评论站点，不需要管理员审核。"}
+          </p>
         </div>
+        {!isLogin && (
+          <label>
+            昵称
+            <input name="name" type="text" placeholder="怎么称呼你" maxLength={60} required />
+          </label>
+        )}
         <label>
           邮箱
-          <input name="email" type="email" placeholder="admin@azurekiln.ai" defaultValue="admin@azurekiln.ai" />
+          <input
+            name="email"
+            type="email"
+            placeholder={isLogin ? "admin@azurekiln.ai" : "you@example.com"}
+            defaultValue={isLogin ? "admin@azurekiln.ai" : undefined}
+          />
         </label>
         <label>
           密码
           <div className="password-field">
-            <input name="password" type={showPassword ? "text" : "password"} placeholder="admin123456" />
+            <input
+              name="password"
+              type={showPassword ? "text" : "password"}
+              placeholder={isLogin ? "admin123456" : "至少 6 位"}
+              minLength={isLogin ? undefined : 6}
+            />
             <button type="button" onClick={() => setShowPassword((value) => !value)}>
               {showPassword ? "隐藏" : "显示"}
             </button>
           </div>
         </label>
-        <div className="form-row">
-          <span>默认管理员：admin@azurekiln.ai / admin123456</span>
-        </div>
+        {isLogin && (
+          <div className="form-row">
+            <span>默认管理员：admin@azurekiln.ai / admin123456</span>
+          </div>
+        )}
         <button className="primary-button full" type="submit">
-          登录
+          {isLogin ? "登录" : "注册并登录"}
           <ArrowUpRight size={18} />
+        </button>
+        <button
+          type="button"
+          className="text-button auth-switch"
+          onClick={() => setMode(isLogin ? "register" : "login")}
+        >
+          {isLogin ? "没有账号？注册一个" : "已有账号？去登录"}
         </button>
         <div className="oauth-divider">
           <span>或</span>
@@ -1368,7 +1770,9 @@ function AdminView({
   refreshStationStatuses,
   statusRefreshing,
   probeInfo,
-  setView
+  setView,
+  adminSubmissions,
+  reviewSubmission
 }) {
   const [editing, setEditing] = useState(() => createEmptyStation());
   const [saving, setSaving] = useState(false);
@@ -1586,6 +1990,8 @@ function AdminView({
       </div>
 
       <BoardManager boards={boards} saveBoard={saveBoard} deleteBoard={deleteBoard} notify={notify} />
+
+      <SubmissionsPanel submissions={adminSubmissions} onReview={reviewSubmission} />
 
       <div className="admin-grid">
         <form className="admin-form panel-card" onSubmit={submit}>
@@ -1839,6 +2245,56 @@ function BoardManager({ boards, saveBoard, deleteBoard, notify }) {
   );
 }
 
+function SubmissionsPanel({ submissions, onReview }) {
+  const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
+  return (
+    <section className="panel-card board-manager">
+      <div className="board-manager-header">
+        <h2>投稿审核</h2>
+        <p>
+          {pendingCount > 0
+            ? `${pendingCount} 条投稿等待处理，通过后会自动进入对应板块。`
+            : "暂无待处理的投稿。用户在探索页点击「投稿收录」提交的站点会出现在这里。"}
+        </p>
+      </div>
+      {submissions.length === 0 ? (
+        <p className="submissions-empty">还没有收到用户投稿。</p>
+      ) : (
+        <div className="board-list">
+          {submissions.map((submission) => (
+            <div className="admin-row static" key={submission.id}>
+              <div className="admin-row-main">
+                <strong>{submission.name}</strong>
+                <span>
+                  {submission.url} · 建议{submission.boardSlug}板块 · {submission.category}
+                </span>
+                {submission.tagline && <span>{submission.tagline}</span>}
+                {submission.contact && <span>联系方式：{submission.contact}</span>}
+              </div>
+              <div className="admin-actions">
+                {submission.status === "pending" ? (
+                  <>
+                    <button className="primary-button compact" onClick={() => onReview(submission.id, "approve")}>
+                      通过
+                    </button>
+                    <button className="secondary-button compact" onClick={() => onReview(submission.id, "reject")}>
+                      拒绝
+                    </button>
+                  </>
+                ) : (
+                  <span className={`submission-status ${submission.status}`}>
+                    {submission.status === "approved" ? "已收录" : "已拒绝"}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EncryptedBackupDialog({ mode, onClose, onExport, onImport, notify }) {
   const [passphrase, setPassphrase] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -1884,7 +2340,7 @@ function EncryptedBackupDialog({ mode, onClose, onExport, onImport, notify }) {
               <p>
                 {exporting
                   ? "备份包含站点、用户密码哈希和收藏关系。备份密码不会保存在服务器。"
-                  : "恢复会合并用户和站点，并替换备份内用户的收藏关系。完成后需要重新登录。"}
+                  : "恢复会合并用户和站点，并替换备份内用户的收藏、评论和点赞关系。完成后需要重新登录。"}
               </p>
             </div>
           </div>
@@ -1938,6 +2394,358 @@ function EncryptedBackupDialog({ mode, onClose, onExport, onImport, notify }) {
             <button className="primary-button" type="submit" disabled={processing}>
               {exporting ? <Download size={18} /> : <Upload size={18} />}
               {processing ? "处理中..." : exporting ? "加密并下载" : "解密并恢复"}
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function CommentsPanel({ station, user, notify, onRequireLogin }) {
+  const [comments, setComments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [text, setText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    api(`/api/stations/${station.id}/comments`)
+      .then((data) => {
+        if (alive) {
+          setComments(data.comments);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [station.id]);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!text.trim()) return;
+    setSubmitting(true);
+    try {
+      const data = await api(`/api/stations/${station.id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ content: text.trim() })
+      });
+      setComments((current) => [data.comment, ...current]);
+      setText("");
+      notify("评论已发布");
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function remove(commentId) {
+    try {
+      await api(`/api/comments/${commentId}`, { method: "DELETE" });
+      setComments((current) => current.filter((comment) => comment.id !== commentId));
+      notify("评论已删除");
+    } catch (error) {
+      notify(error.message);
+    }
+  }
+
+  return (
+    <section className="panel-card comments-panel">
+      <h2>
+        <MessageSquare size={20} />
+        用户评论
+        <span className="comments-count">{comments.length}</span>
+      </h2>
+      {user ? (
+        <form className="comment-form" onSubmit={submit}>
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder={`说说 ${station.name} 的使用体验...`}
+            maxLength={1000}
+            rows={3}
+          />
+          <button className="primary-button compact" type="submit" disabled={submitting || !text.trim()}>
+            <Send size={16} />
+            {submitting ? "发布中..." : "发布评论"}
+          </button>
+        </form>
+      ) : (
+        <div className="comment-login-hint">
+          <button
+            className="secondary-button compact"
+            type="button"
+            onClick={onRequireLogin}
+          >
+            <LogIn size={16} />
+            登录后参与评论
+          </button>
+        </div>
+      )}
+      {loading ? (
+        <p className="comments-loading">正在加载评论...</p>
+      ) : comments.length === 0 ? (
+        <p className="comments-empty">还没有评论，来抢沙发。</p>
+      ) : (
+        <div className="comment-list">
+          {comments.map((comment) => {
+            const canDelete = user && (user.role === "admin" || user.id === comment.userId);
+            return (
+              <div className="comment-item" key={comment.id}>
+                <div className="comment-head">
+                  <strong>{comment.userName}</strong>
+                  <span>{formatRelativeTime(comment.createdAt)}</span>
+                  {canDelete && (
+                    <button
+                      className="icon-button danger comment-delete"
+                      type="button"
+                      onClick={() => remove(comment.id)}
+                      aria-label="删除评论"
+                      title="删除评论"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+                <p>{comment.content}</p>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function CompareTray({ stations, onOpen, onClear, onRemove }) {
+  return (
+    <div className="compare-tray" role="region" aria-label="对比栏">
+      <div className="compare-tray-items">
+        {stations.map((station) => (
+          <button
+            key={station.id}
+            className="compare-chip"
+            onClick={() => onRemove(station.id)}
+            title={`移出对比：${station.name}`}
+          >
+            {station.name}
+            <X size={14} />
+          </button>
+        ))}
+      </div>
+      <div className="compare-tray-actions">
+        <button className="primary-button compact" onClick={onOpen} disabled={stations.length < 2}>
+          <GitCompare size={16} />
+          对比 {stations.length}
+        </button>
+        <button className="secondary-button compact" onClick={onClear}>
+          清空
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CompareDialog({ stations, onClose, onRemove }) {
+  const rows = [
+    ["状态", (station) => (station.status === "online" ? "Online" : station.status === "degraded" ? "Degraded" : "Offline")],
+    ["延迟", (station) => `${station.latency}ms`],
+    ["30 天可用率", (station) => station.uptime || "-"],
+    ["区域", (station) => station.region],
+    ["接口形态", (station) => station.apiShape || "-"],
+    ["综合评分", (station) => station.score],
+    ["点赞", (station) => station.votes ?? 0],
+    ["点击量", (station) => formatClickCount(station.clickCount)],
+    ["价格", (station) => station.pricing || "-"],
+    ["收录模型数", (station) => (station.models || []).length]
+  ];
+
+  return (
+    <div
+      className="dialog-backdrop"
+      role="presentation"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <section
+        className="encrypted-backup-dialog compare-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="compare-dialog-title"
+      >
+        <div className="dialog-header">
+          <div>
+            <span className="dialog-icon">
+              <GitCompare size={20} />
+            </span>
+            <div>
+              <h2 id="compare-dialog-title">站点对比</h2>
+              <p>并排查看 {stations.length} 个站点的核心指标。</p>
+            </div>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="关闭" title="关闭">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="compare-table-wrap">
+          <table className="compare-table">
+            <thead>
+              <tr>
+                <th>指标</th>
+                {stations.map((station) => (
+                  <th key={station.id}>
+                    <span className="compare-station-name">{station.name}</span>
+                    <button
+                      className="icon-button compare-remove"
+                      type="button"
+                      onClick={() => onRemove(station.id)}
+                      aria-label={`移出 ${station.name}`}
+                      title="移出对比"
+                    >
+                      <X size={14} />
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([label, getValue]) => (
+                <tr key={label}>
+                  <th>{label}</th>
+                  {stations.map((station) => (
+                    <td key={station.id}>{getValue(station)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function SubmissionDialog({ boards, onClose, onSubmit, notify }) {
+  const [form, setForm] = useState({
+    name: "",
+    url: "",
+    tagline: "",
+    category: "",
+    boardSlug: boards[0]?.slug || "official",
+    contact: ""
+  });
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setSubmitting(true);
+    try {
+      await onSubmit(form);
+      onClose();
+    } catch (error) {
+      notify(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="dialog-backdrop"
+      role="presentation"
+      onMouseDown={(event) => event.target === event.currentTarget && !submitting && onClose()}
+    >
+      <section
+        className="encrypted-backup-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="submission-dialog-title"
+      >
+        <div className="dialog-header">
+          <div>
+            <span className="dialog-icon">
+              <Plus size={20} />
+            </span>
+            <div>
+              <h2 id="submission-dialog-title">投稿收录</h2>
+              <p>推荐好用的 AI 站点，提交后由管理员审核收录，重复链接会被自动识别。</p>
+            </div>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} disabled={submitting} aria-label="关闭" title="关闭">
+            <X size={18} />
+          </button>
+        </div>
+        <form className="encrypted-backup-form" onSubmit={submit}>
+          <label>
+            站点名称
+            <input
+              autoFocus
+              value={form.name}
+              onChange={(event) => setForm({ ...form, name: event.target.value })}
+              required
+            />
+          </label>
+          <label>
+            站点链接
+            <input
+              type="url"
+              placeholder="https://..."
+              value={form.url}
+              onChange={(event) => setForm({ ...form, url: event.target.value })}
+              required
+            />
+          </label>
+          <label>
+            一句话介绍
+            <input
+              value={form.tagline}
+              onChange={(event) => setForm({ ...form, tagline: event.target.value })}
+              placeholder="用一句话介绍这个站点"
+            />
+          </label>
+          <div className="admin-form-row">
+            <label>
+              分类
+              <input
+                value={form.category}
+                onChange={(event) => setForm({ ...form, category: event.target.value })}
+                placeholder="例如：AI 助手"
+              />
+            </label>
+            <label>
+              建议板块
+              <select
+                value={form.boardSlug}
+                onChange={(event) => setForm({ ...form, boardSlug: event.target.value })}
+              >
+                {boards.map((board) => (
+                  <option key={board.slug} value={board.slug}>
+                    {board.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            联系方式（选填）
+            <input
+              value={form.contact}
+              onChange={(event) => setForm({ ...form, contact: event.target.value })}
+              placeholder="邮箱或其他联系方式"
+            />
+          </label>
+          <div className="dialog-actions">
+            <button className="secondary-button" type="button" onClick={onClose} disabled={submitting}>
+              取消
+            </button>
+            <button className="primary-button" type="submit" disabled={submitting}>
+              <Send size={18} />
+              {submitting ? "提交中..." : "提交投稿"}
             </button>
           </div>
         </form>
