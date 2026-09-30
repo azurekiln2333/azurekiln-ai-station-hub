@@ -51,11 +51,41 @@ npm run dev:server
 - 管理员：`admin@azurekiln.ai` / `admin123456`
 - 普通用户：`demo@azurekiln.ai` / `demo123456`
 
+开发时会启动两个服务：前端 Vite `5173`，后端 Express `13569`（由 `.env` 的 `PORT` 决定）。
+
 生产构建：
 
 ```bash
 npm run build
 ```
+
+构建产物输出到 `web/dist`。后端启动时如果检测到 `web/dist/index.html`，会同时托管前端页面，并把前端路由（如 `/oauth/callback`）回退到 `index.html`，所以生产环境只需要运行一个 Node 进程：
+
+```bash
+npm start
+```
+
+## 部署（宝塔）
+
+1. 安装 Nginx、MySQL、Node.js（20 或 22）
+2. 修改 `web/.env.production` 中的 `VITE_API_BASE` 为线上域名，执行 `npm run build`
+3. 上传项目到服务器（不含 `node_modules`、本地 `.env`），在项目根目录执行 `npm install`
+4. 在宝塔创建数据库，在项目根目录新建 `.env`，至少修改：
+   - `PORT=13569`
+   - `CLIENT_ORIGIN`、`OAUTH_REDIRECT_URI` 改为线上域名
+   - `JWT_SECRET` 改为随机长字符串
+   - `MYSQL_*` 改为宝塔中的数据库信息
+   - `ADMIN_PASSWORD` 改为强密码
+5. 首次部署执行一次 `npm run db:seed`。之后不要重复执行，它会用种子数据覆盖同 ID 站点并重置默认账号密码
+6. 网站 → Node 项目 → 添加：项目目录选项目根目录，启动选项选 `start`，端口 `13569`
+7. 在 Node 项目里开启「外网映射」并绑定域名，然后在 SSL 里申请证书
+8. 访问 `https://你的域名/api/health` 检查接口是否正常
+
+后台导入备份的请求体最大 5MB。如果导入时报 413，在 Node 项目的「配置文件」里加上 `client_max_body_size 10m;`。
+
+宝塔防火墙和云服务器安全组不要放行 `13569`，外部访问统一经过 Nginx 的 80/443 端口。
+
+更新时：本地重新 `npm run build` 并替换服务器上的 `web/dist`，同步 `server/` 等代码后在 Node 项目中重启。
 
 ## 数据库
 

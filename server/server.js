@@ -5,6 +5,9 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import { escape as escapeSqlValue } from "mysql2";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { pool, query } from "./db.js";
 import { boards as defaultBoards } from "./seed-data/boards.js";
 import {
@@ -17,7 +20,7 @@ import {
 import { getProbeState, runStationCheck, runStationChecks, startProbeScheduler } from "./statusProbe.js";
 
 const app = express();
-const port = Number(process.env.PORT || 4000);
+const port = Number(process.env.PORT || 13569);
 const jwtSecret = process.env.JWT_SECRET || "dev-secret";
 const clientOrigin = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const oauthIssuerUrl = trimTrailingSlash(process.env.OAUTH_ISSUER_URL || "http://localhost:3146");
@@ -472,6 +475,22 @@ app.delete("/api/admin/stations/:id", requireAdmin, async (req, res) => {
   await query("DELETE FROM stations WHERE id = :id", { id: req.params.id });
   res.json({ ok: true });
 });
+
+// 托管前端打包产物（web/dist），这样一个 Node 进程即可同时提供页面和接口
+const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../web/dist");
+const webIndex = path.join(webDist, "index.html");
+
+if (fs.existsSync(webIndex)) {
+  app.use(express.static(webDist));
+  // 前端路由（如 /oauth/callback）回退到 index.html；/api 和缺失的静态文件仍返回 404
+  app.use((req, res, next) => {
+    const isApi = req.path === "/api" || req.path.startsWith("/api/");
+    if ((req.method !== "GET" && req.method !== "HEAD") || isApi || path.extname(req.path)) {
+      return next();
+    }
+    res.sendFile(webIndex);
+  });
+}
 
 app.use((error, _req, res, _next) => {
   console.error(error);
