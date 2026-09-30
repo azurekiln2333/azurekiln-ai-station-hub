@@ -1954,41 +1954,210 @@ a {
   gap: 10px;
 }
 
+/* 首页「全部」视图：每个板块一个独立面板，中转站蓝色、官方入口绿色 */
 .board-section {
+  --board-accent: var(--primary);
+  --board-accent-soft: var(--primary-soft);
   margin-top: 8px;
+  padding: 22px;
+  border: 1px solid var(--outline);
+  border-top: 4px solid var(--board-accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-low);
+}
+
+.board-section.kind-directory {
+  --board-accent: #047857;
+  --board-accent-soft: #d1fae5;
+}
+
+:root[data-theme="dark"] .board-section.kind-directory {
+  --board-accent: #34d399;
+  --board-accent-soft: #123a2e;
 }
 
 .board-section + .board-section {
-  margin-top: 34px;
+  margin-top: 32px;
 }
 
 .board-section-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: 14px;
+  margin-bottom: 20px;
 }
 
 .board-section-icon {
-  width: 40px;
-  height: 40px;
+  width: 46px;
+  height: 46px;
   display: inline-grid;
   place-items: center;
-  flex: 0 0 40px;
-  border-radius: var(--radius-sm);
-  background: var(--primary-soft);
-  color: var(--primary);
+  flex: 0 0 46px;
+  border-radius: var(--radius-md);
+  background: var(--board-accent-soft);
+  color: var(--board-accent);
+}
+
+.board-section-title {
+  flex: 1;
+  min-width: 0;
 }
 
 .board-section-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  font-size: 22px;
+  font-size: 24px;
+}
+
+.board-section-count {
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--board-accent-soft);
+  color: var(--board-accent);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .board-section-header p {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   color: var(--text-muted);
   font-size: 14px;
+}
+
+.board-section-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  color: var(--board-accent);
+}
+
+.board-section-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.entry-tile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-lowest);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.entry-tile:hover {
+  border-color: var(--board-accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.entry-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.entry-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+}
+
+.entry-text {
+  min-width: 0;
+}
+
+.entry-text strong,
+.entry-text span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-text span {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.entry-actions .bookmark-button {
+  width: 32px;
+  height: 32px;
+}
+
+.entry-launch {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--board-accent-soft);
+  color: var(--board-accent);
+  cursor: pointer;
+}
+
+.mini-board {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.mini-board.kind-directory {
+  background: #d1fae5;
+  color: #047857;
+}
+
+:root[data-theme="dark"] .mini-board.kind-directory {
+  background: #123a2e;
+  color: #34d399;
+}
+
+@media (max-width: 720px) {
+  .board-section {
+    padding: 16px;
+  }
+
+  .board-section-header {
+    flex-wrap: wrap;
+  }
 }
 
 .launch-count {

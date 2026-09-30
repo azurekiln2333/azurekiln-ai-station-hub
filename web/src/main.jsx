@@ -1020,14 +1020,25 @@ function ExploreView({
         .slice(0, 6),
     [stations]
   );
+  const isFiltering = Boolean(query.trim()) || category !== "全部" || activeTags.length > 0;
   const boardGroups = useMemo(() => {
     if (activeBoard !== "全部") return [];
-    return boards
+    const groups = boards
       .map((board) => ({
         board,
         stations: filteredStations.filter((station) => station.boardSlug === board.slug)
       }))
       .filter((group) => group.stations.length > 0);
+    // 板块被停用或不存在的站点单独归到「其他」，避免在分组视图里消失
+    const knownSlugs = new Set(boards.map((board) => board.slug));
+    const orphans = filteredStations.filter((station) => !knownSlugs.has(station.boardSlug));
+    if (orphans.length) {
+      groups.push({
+        board: { slug: "__other", name: "其他", description: "未归入已启用板块的站点", icon: "LayoutGrid", kind: "relay" },
+        stations: orphans
+      });
+    }
+    return groups;
   }, [activeBoard, boards, filteredStations]);
 
   const renderStationCard = (station) => (
@@ -1177,7 +1188,10 @@ function ExploreView({
           <div className="mini-card-row">
             {hotStations.map((station) => (
               <button className="mini-card" key={station.id} onClick={() => openDetail(station.id)}>
-                <strong>{station.name}</strong>
+                <strong>
+                  {station.name}
+                  <em className={`mini-board kind-${station.boardKind}`}>{station.boardName}</em>
+                </strong>
                 <span>{formatClickCount(station.clickCount)} 次访问 · {station.tagline}</span>
               </button>
             ))}
@@ -1194,7 +1208,10 @@ function ExploreView({
           <div className="mini-card-row">
             {newestStations.map((station) => (
               <button className="mini-card" key={station.id} onClick={() => openDetail(station.id)}>
-                <strong>{station.name}</strong>
+                <strong>
+                  {station.name}
+                  <em className={`mini-board kind-${station.boardKind}`}>{station.boardName}</em>
+                </strong>
                 <span>{formatDateShort(station.createdAt)} 收录 · {station.tagline}</span>
               </button>
             ))}
@@ -1222,12 +1239,45 @@ function ExploreView({
       {filteredStations.length === 0 ? (
         <EmptyState title="没有找到匹配站点" action="清空筛选" onAction={() => setActiveTags([])} />
       ) : activeBoard === "全部" && boardGroups.length > 0 ? (
-        boardGroups.map((group) => (
-          <section className="board-section" key={group.board.slug}>
-            <BoardSectionHeader board={group.board} count={group.stations.length} />
-            <div className="station-grid">{group.stations.map(renderStationCard)}</div>
+        boardGroups.map((group) => {
+          const isDirectory = group.board.kind === "directory";
+          const canViewAll = group.board.slug !== "__other";
+          // 没有搜索和筛选时每个板块只展示前几条，保证首页能同时看到各个板块
+          const limit = isFiltering || !canViewAll ? Infinity : isDirectory ? 12 : 6;
+          const visible = group.stations.slice(0, limit);
+          const hiddenCount = group.stations.length - visible.length;
+          return (
+          <section className={`board-section kind-${group.board.kind}`} key={group.board.slug}>
+            <BoardSectionHeader
+              board={group.board}
+              count={group.stations.length}
+              onViewAll={canViewAll ? () => setActiveBoard(group.board.slug) : null}
+            />
+            {isDirectory ? (
+              <div className="entry-grid">
+                {visible.map((station) => (
+                  <EntryTile
+                    key={station.id}
+                    station={station}
+                    isFavorite={favoriteIds.includes(station.id)}
+                    onFavorite={() => toggleFavorite(station.id)}
+                    onOpen={() => openDetail(station.id)}
+                    onLaunch={() => directLaunch(station)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="station-grid">{visible.map(renderStationCard)}</div>
+            )}
+            {hiddenCount > 0 && (
+              <button className="secondary-button board-section-all" onClick={() => setActiveBoard(group.board.slug)}>
+                查看全部 {group.stations.length} 个{group.board.name}
+                <ArrowUpRight size={16} />
+              </button>
+            )}
           </section>
-        ))
+          );
+        })
       ) : (
         <section className="station-grid">
           {featured && (
@@ -1252,21 +1302,55 @@ function ExploreView({
   );
 }
 
-function BoardSectionHeader({ board, count }) {
+function BoardSectionHeader({ board, count, onViewAll }) {
   const Icon = iconMap[board.icon] || LayoutGrid;
   return (
     <div className="board-section-header">
       <span className="board-section-icon">
-        <Icon size={20} />
+        <Icon size={22} />
       </span>
-      <div>
-        <h2>{board.name}</h2>
-        <p>
-          {board.description}
-          {count > 0 ? ` · ${count} 个站点` : ""}
-        </p>
+      <div className="board-section-title">
+        <h2>
+          {board.name}
+          <span className="board-section-count">{count}</span>
+        </h2>
+        {board.description && <p>{board.description}</p>}
       </div>
+      {onViewAll && (
+        <button className="text-button board-section-more" onClick={onViewAll}>
+          只看{board.name}
+          <ArrowUpRight size={16} />
+        </button>
+      )}
     </div>
+  );
+}
+
+// 官方入口等目录型板块用紧凑磁贴展示，和中转站的完整卡片区分开
+function EntryTile({ station, isFavorite, onFavorite, onOpen, onLaunch }) {
+  const Icon = iconMap[station.icon] || Sparkles;
+  return (
+    <article className={`entry-tile accent-${station.accent}`}>
+      <button className="entry-main" onClick={onOpen} title={station.description}>
+        <StationIcon station={station} Icon={Icon} className="station-icon entry-icon" size={20} />
+        <span className="entry-text">
+          <strong>{station.name}</strong>
+          <span>{station.tagline}</span>
+        </span>
+      </button>
+      <div className="entry-actions">
+        <button
+          className={`bookmark-button ${isFavorite ? "saved" : ""}`}
+          onClick={onFavorite}
+          aria-label={isFavorite ? "取消收藏" : "收藏站点"}
+        >
+          <Bookmark size={16} fill={isFavorite ? "currentColor" : "none"} />
+        </button>
+        <button className="entry-launch" onClick={onLaunch} aria-label={`访问 ${station.name}`} title={station.launchLabel}>
+          <ArrowUpRight size={18} />
+        </button>
+      </div>
+    </article>
   );
 }
 
