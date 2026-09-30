@@ -195,6 +195,7 @@ function App() {
       } else if (hash.startsWith("/login")) {
         setView("login");
       } else {
+        setActiveBoard("全部");
         setView("explore");
       }
     }
@@ -486,7 +487,7 @@ function App() {
   async function toggleFavorite(stationId) {
     if (!user) {
       setView("login");
-      showToast("请先登录后再收藏中转站");
+      showToast("请先登录后再收藏站点");
       return;
     }
     try {
@@ -913,7 +914,7 @@ function Header({ view, setView, user, logout, favoriteCount, theme, onToggleThe
         </button>
         <nav className="desktop-nav" aria-label="主导航">
           <NavButton active={view === "explore"} onClick={() => setView("explore")}>
-            探索中转站
+            探索站点
           </NavButton>
           <NavButton active={view === "favorites"} onClick={() => setView("favorites")}>
             我的收藏 <span className="nav-count">{favoriteCount}</span>
@@ -1019,6 +1020,31 @@ function ExploreView({
         .slice(0, 6),
     [stations]
   );
+  const boardGroups = useMemo(() => {
+    if (activeBoard !== "全部") return [];
+    return boards
+      .map((board) => ({
+        board,
+        stations: filteredStations.filter((station) => station.boardSlug === board.slug)
+      }))
+      .filter((group) => group.stations.length > 0);
+  }, [activeBoard, boards, filteredStations]);
+
+  const renderStationCard = (station) => (
+    <StationCard
+      key={station.id}
+      station={station}
+      isFavorite={favoriteIds.includes(station.id)}
+      isVoted={userVotes.includes(station.id)}
+      onFavorite={() => toggleFavorite(station.id)}
+      onVote={() => toggleVote(station.id)}
+      onOpen={() => openDetail(station.id)}
+      onLaunch={() => directLaunch(station)}
+      onCopyEndpoint={() => copyEndpoint(station)}
+      isCheckingLatency={checkingStationIds.includes(station.id)}
+      onRefreshLatency={() => refreshStationStatus(station.id)}
+    />
+  );
 
   useEffect(() => {
     function onKeyDown(event) {
@@ -1044,7 +1070,7 @@ function ExploreView({
           </div>
           <h1>统一发现、筛选、收藏和打开你的 AI 站点</h1>
           <p>
-            数据来自 MySQL，按板块组织：中转站与官方入口等。普通用户可以浏览、收藏和直达；管理员登录后可以维护板块和站点。
+            数据来自 MySQL，按板块分组展示：中转站、官方入口等互不混杂。普通用户可以浏览、收藏和直达；管理员登录后可以维护板块和站点。
           </p>
         </div>
         <div className="hero-panel" id="status">
@@ -1195,6 +1221,13 @@ function ExploreView({
 
       {filteredStations.length === 0 ? (
         <EmptyState title="没有找到匹配站点" action="清空筛选" onAction={() => setActiveTags([])} />
+      ) : activeBoard === "全部" && boardGroups.length > 0 ? (
+        boardGroups.map((group) => (
+          <section className="board-section" key={group.board.slug}>
+            <BoardSectionHeader board={group.board} count={group.stations.length} />
+            <div className="station-grid">{group.stations.map(renderStationCard)}</div>
+          </section>
+        ))
       ) : (
         <section className="station-grid">
           {featured && (
@@ -1212,24 +1245,28 @@ function ExploreView({
               onRefreshLatency={() => refreshStationStatus(featured.id)}
             />
           )}
-          {rest.map((station) => (
-            <StationCard
-              key={station.id}
-              station={station}
-              isFavorite={favoriteIds.includes(station.id)}
-              isVoted={userVotes.includes(station.id)}
-              onFavorite={() => toggleFavorite(station.id)}
-              onVote={() => toggleVote(station.id)}
-              onOpen={() => openDetail(station.id)}
-              onLaunch={() => directLaunch(station)}
-              onCopyEndpoint={() => copyEndpoint(station)}
-              isCheckingLatency={checkingStationIds.includes(station.id)}
-              onRefreshLatency={() => refreshStationStatus(station.id)}
-            />
-          ))}
+          {rest.map(renderStationCard)}
         </section>
       )}
     </>
+  );
+}
+
+function BoardSectionHeader({ board, count }) {
+  const Icon = iconMap[board.icon] || LayoutGrid;
+  return (
+    <div className="board-section-header">
+      <span className="board-section-icon">
+        <Icon size={20} />
+      </span>
+      <div>
+        <h2>{board.name}</h2>
+        <p>
+          {board.description}
+          {count > 0 ? ` · ${count} 个站点` : ""}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -1637,7 +1674,7 @@ function FavoritesView({
         <div className="results-header">
           <div>
             <h1>我的收藏</h1>
-            <p>{user.email} 的常用中转站列表</p>
+            <p>{user.email} 的常用站点列表</p>
           </div>
           <button className="secondary-button" onClick={() => setView("explore")}>
             <LayoutGrid size={18} />
@@ -1645,7 +1682,7 @@ function FavoritesView({
           </button>
         </div>
         {favoriteStations.length === 0 ? (
-          <EmptyState title="还没有收藏中转站" action="去探索" onAction={() => setView("explore")} />
+          <EmptyState title="还没有收藏站点" action="去探索" onAction={() => setView("explore")} />
         ) : (
           <div className="favorites-grid">
             {favoriteStations.map((station) => (

@@ -1954,6 +1954,43 @@ a {
   gap: 10px;
 }
 
+.board-section {
+  margin-top: 8px;
+}
+
+.board-section + .board-section {
+  margin-top: 34px;
+}
+
+.board-section-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.board-section-icon {
+  width: 40px;
+  height: 40px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 40px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.board-section-header h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.board-section-header p {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
 .launch-count {
   min-width: 22px;
   padding: 1px 7px;
