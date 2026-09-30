@@ -165,6 +165,12 @@ function App() {
   }, [user]);
 
   useEffect(() => {
+    if (view === "admin" && user?.role === "admin") {
+      refreshSubmissions();
+    }
+  }, [view, user]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("azurekiln:theme", theme);
   }, [theme]);
@@ -2631,12 +2637,13 @@ function CompareDialog({ stations, onClose, onRemove }) {
 }
 
 function SubmissionDialog({ boards, onClose, onSubmit, notify }) {
+  const preferredBoard = boards.some((board) => board.slug === "official") ? "official" : boards[0]?.slug || "official";
   const [form, setForm] = useState({
     name: "",
     url: "",
     tagline: "",
     category: "",
-    boardSlug: boards[0]?.slug || "official",
+    boardSlug: preferredBoard,
     contact: ""
   });
   const [submitting, setSubmitting] = useState(false);
@@ -2934,6 +2941,12 @@ function splitList(value) {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function formatDateShort(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "未知日期";
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 function formatClickCount(value) {
