@@ -53,7 +53,10 @@ const iconMap = {
   Languages,
   WandSparkles,
   TerminalSquare,
-  Sparkles
+  Sparkles,
+  Search,
+  Zap,
+  LayoutDashboard
 };
 
 const OAUTH_STATE_KEY = "azurekiln:oauth:state";
