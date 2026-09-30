@@ -80,3 +80,40 @@ CREATE TABLE IF NOT EXISTS favorites (
   CONSTRAINT favorites_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
   CONSTRAINT favorites_station_fk FOREIGN KEY (station_id) REFERENCES stations (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS comments (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  station_id VARCHAR(80) NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  content VARCHAR(1000) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY comments_station_idx (station_id),
+  CONSTRAINT comments_station_fk FOREIGN KEY (station_id) REFERENCES stations (id) ON DELETE CASCADE,
+  CONSTRAINT comments_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS votes (
+  user_id INT UNSIGNED NOT NULL,
+  station_id VARCHAR(80) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, station_id),
+  CONSTRAINT votes_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+  CONSTRAINT votes_station_fk FOREIGN KEY (station_id) REFERENCES stations (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS submissions (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(160) NOT NULL,
+  url VARCHAR(500) NOT NULL,
+  tagline VARCHAR(255) NOT NULL DEFAULT '',
+  category VARCHAR(80) NOT NULL DEFAULT '未分类',
+  board_slug VARCHAR(60) NOT NULL DEFAULT 'official',
+  contact VARCHAR(160) NOT NULL DEFAULT '',
+  status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY submissions_status_idx (status),
+  CONSTRAINT submissions_board_fk FOREIGN KEY (board_slug) REFERENCES boards (slug) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

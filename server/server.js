@@ -128,6 +128,40 @@ app.post("/api/auth/login", async (req, res) => {
   });
 });
 
+app.post("/api/auth/register", async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+
+  if (!name || !email.includes("@") || password.length < 6) {
+    res.status(400).json({ error: "请填写昵称、有效邮箱，密码至少 6 位" });
+    return;
+  }
+  if (name.length > 60 || email.length > 180) {
+    res.status(400).json({ error: "昵称或邮箱过长" });
+    return;
+  }
+
+  const existing = await query("SELECT id FROM users WHERE email = :email LIMIT 1", { email });
+  if (existing[0]) {
+    res.status(409).json({ error: "该邮箱已注册，请直接登录" });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  await query(
+    `INSERT INTO users (name, email, password_hash, role)
+     VALUES (:name, :email, :passwordHash, 'user')`,
+    { name, email, passwordHash }
+  );
+
+  const created = await query("SELECT * FROM users WHERE email = :email LIMIT 1", { email });
+  res.status(201).json({
+    token: signUser(created[0]),
+    user: publicUser(created[0])
+  });
+});
+
 app.post("/api/auth/oauth/authorize-url", (req, res) => {
   if (!isOauthConfigured()) {
     res.status(400).json({ error: "OAuth 登录尚未配置" });
@@ -181,7 +215,8 @@ app.get("/api/auth/me", requireAuth, (req, res) => {
 
 app.get("/api/stations", async (_req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind, b.name AS board_name
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name,
+       (SELECT COUNT(*) FROM votes v WHERE v.station_id = s.id) AS vote_count
      FROM stations s
      LEFT JOIN boards b ON b.slug = s.board_slug
      ORDER BY s.sort_order ASC, s.featured DESC, s.score DESC, s.name ASC`
@@ -255,7 +290,8 @@ app.post("/api/stations/:id/click", async (req, res) => {
 
 app.get("/api/stations/:id", async (req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind, b.name AS board_name
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name,
+       (SELECT COUNT(*) FROM votes v WHERE v.station_id = s.id) AS vote_count
      FROM stations s
      LEFT JOIN boards b ON b.slug = s.board_slug
      WHERE s.id = :id
@@ -271,7 +307,9 @@ app.get("/api/stations/:id", async (req, res) => {
 
 app.get("/api/favorites", requireAuth, async (req, res) => {
   const rows = await query(
-    `SELECT s.*, b.kind AS board_kind, b.name AS board_name FROM favorites f
+    `SELECT s.*, b.kind AS board_kind, b.name AS board_name,
+       (SELECT COUNT(*) FROM votes v WHERE v.station_id = s.id) AS vote_count
+     FROM favorites f
      JOIN stations s ON s.id = f.station_id
      LEFT JOIN boards b ON b.slug = s.board_slug
      WHERE f.user_id = :userId
@@ -296,6 +334,211 @@ app.delete("/api/favorites/:stationId", requireAuth, async (req, res) => {
     { userId: req.user.id, stationId: req.params.stationId }
   );
   res.json({ ok: true });
+});
+
+app.get("/api/votes", requireAuth, async (req, res) => {
+  const rows = await query("SELECT station_id FROM votes WHERE user_id = :userId", {
+    userId: req.user.id
+  });
+  res.json({ stationIds: rows.map((row) => row.station_id) });
+});
+
+app.post("/api/stations/:id/vote", requireAuth, async (req, res) => {
+  const stationId = req.params.id;
+  const stations = await query("SELECT id FROM stations WHERE id = :id LIMIT 1", { id: stationId });
+  if (!stations[0]) {
+    res.status(404).json({ error: "站点不存在" });
+    return;
+  }
+
+  const existing = await query(
+    "SELECT station_id FROM votes WHERE user_id = :userId AND station_id = :stationId LIMIT 1",
+    { userId: req.user.id, stationId }
+  );
+  if (existing[0]) {
+    await query("DELETE FROM votes WHERE user_id = :userId AND station_id = :stationId", {
+      userId: req.user.id,
+      stationId
+    });
+  } else {
+    await query("INSERT IGNORE INTO votes (user_id, station_id) VALUES (:userId, :stationId)", {
+      userId: req.user.id,
+      stationId
+    });
+  }
+  const countRows = await query("SELECT COUNT(*) AS count FROM votes WHERE station_id = :stationId", { stationId });
+  res.json({ voted: !existing[0], votes: Number(countRows[0]?.count || 0) });
+});
+
+app.get("/api/stations/:id/comments", async (req, res) => {
+  const rows = await query(
+    `SELECT c.id, c.content, c.created_at, c.user_id, u.name AS user_name
+     FROM comments c
+     JOIN users u ON u.id = c.user_id
+     WHERE c.station_id = :id
+     ORDER BY c.created_at DESC
+     LIMIT 100`,
+    { id: req.params.id }
+  );
+  res.json({ comments: rows.map(toComment) });
+});
+
+app.post("/api/stations/:id/comments", requireAuth, async (req, res) => {
+  const content = String(req.body?.content || "").trim().slice(0, 1000);
+  if (!content) {
+    res.status(400).json({ error: "评论内容不能为空" });
+    return;
+  }
+  const stations = await query("SELECT id FROM stations WHERE id = :id LIMIT 1", { id: req.params.id });
+  if (!stations[0]) {
+    res.status(404).json({ error: "站点不存在" });
+    return;
+  }
+  const result = await query(
+    `INSERT INTO comments (station_id, user_id, content)
+     VALUES (:stationId, :userId, :content)`,
+    { stationId: req.params.id, userId: req.user.id, content }
+  );
+  res.status(201).json({
+    comment: {
+      id: Number(result.insertId),
+      content,
+      createdAt: new Date().toISOString(),
+      userId: req.user.id,
+      userName: req.user.name
+    }
+  });
+});
+
+app.delete("/api/comments/:id", requireAuth, async (req, res) => {
+  const rows = await query("SELECT id, user_id FROM comments WHERE id = :id LIMIT 1", {
+    id: Number(req.params.id)
+  });
+  const comment = rows[0];
+  if (!comment) {
+    res.status(404).json({ error: "评论不存在" });
+    return;
+  }
+  if (req.user.role !== "admin" && comment.user_id !== req.user.id) {
+    res.status(403).json({ error: "只能删除自己的评论" });
+    return;
+  }
+  await query("DELETE FROM comments WHERE id = :id", { id: comment.id });
+  res.json({ ok: true });
+});
+
+app.post("/api/submissions", async (req, res) => {
+  let submission;
+  try {
+    submission = normalizeSubmission(req.body);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+    return;
+  }
+
+  const boardRows = await query("SELECT slug FROM boards WHERE slug = :slug LIMIT 1", {
+    slug: submission.boardSlug
+  });
+  if (!boardRows[0]) {
+    submission.boardSlug = "official";
+  }
+
+  const collected = await query("SELECT id FROM stations WHERE url = :url LIMIT 1", { url: submission.url });
+  if (collected[0]) {
+    res.status(409).json({ error: "该链接已被收录，无需重复投稿" });
+    return;
+  }
+  const pending = await query(
+    "SELECT id FROM submissions WHERE url = :url AND status = 'pending' LIMIT 1",
+    { url: submission.url }
+  );
+  if (pending[0]) {
+    res.status(409).json({ error: "该链接已在审核队列中，请耐心等待" });
+    return;
+  }
+
+  const result = await query(
+    `INSERT INTO submissions (name, url, tagline, category, board_slug, contact)
+     VALUES (:name, :url, :tagline, :category, :boardSlug, :contact)`,
+    submission
+  );
+  res.status(201).json({ ok: true, id: Number(result.insertId) });
+});
+
+app.get("/api/admin/submissions", requireAdmin, async (_req, res) => {
+  const rows = await query(
+    `SELECT * FROM submissions
+     ORDER BY (status = 'pending') DESC, created_at DESC
+     LIMIT 200`
+  );
+  res.json({ submissions: rows.map(toSubmission) });
+});
+
+app.post("/api/admin/submissions/:id/review", requireAdmin, async (req, res) => {
+  const action = String(req.body?.action || "");
+  if (!["approve", "reject"].includes(action)) {
+    res.status(400).json({ error: "action 必须是 approve 或 reject" });
+    return;
+  }
+
+  const rows = await query("SELECT * FROM submissions WHERE id = :id LIMIT 1", {
+    id: Number(req.params.id)
+  });
+  const submission = rows[0];
+  if (!submission) {
+    res.status(404).json({ error: "投稿不存在" });
+    return;
+  }
+  if (submission.status !== "pending") {
+    res.status(400).json({ error: "该投稿已处理过" });
+    return;
+  }
+
+  if (action === "reject") {
+    await query("UPDATE submissions SET status = 'rejected', reviewed_at = NOW() WHERE id = :id", {
+      id: submission.id
+    });
+    res.json({ ok: true, action });
+    return;
+  }
+
+  const collected = await query("SELECT id FROM stations WHERE url = :url LIMIT 1", { url: submission.url });
+  if (collected[0]) {
+    await query("UPDATE submissions SET status = 'approved', reviewed_at = NOW() WHERE id = :id", {
+      id: submission.id
+    });
+    res.json({ ok: true, action, duplicate: true });
+    return;
+  }
+
+  const station = normalizeStation({
+    id: `site_${crypto.randomUUID().slice(0, 8)}`,
+    name: submission.name,
+    url: submission.url,
+    tagline: submission.tagline || submission.name,
+    description: submission.tagline || submission.name,
+    category: submission.category,
+    boardSlug: submission.board_slug,
+    tags: [submission.category || "用户投稿"],
+    models: [],
+    security: [],
+    useCases: [],
+    region: "Global",
+    latency: 0,
+    status: "online",
+    pricing: "待补充",
+    launchLabel: "访问站点",
+    icon: "ServerCog",
+    accent: "blue",
+    score: 80,
+    apiShape: "未知",
+    docs: submission.url
+  });
+  await upsertStation(station);
+  await query("UPDATE submissions SET status = 'approved', reviewed_at = NOW() WHERE id = :id", {
+    id: submission.id
+  });
+  res.json({ ok: true, action, station });
 });
 
 app.get("/api/admin/backup", requireAdmin, async (_req, res) => {
@@ -340,7 +583,7 @@ app.post("/api/admin/backup/full-encrypted", requireAdmin, async (req, res) => {
     return;
   }
 
-  const [users, stations, favorites, boards] = await Promise.all([
+  const [users, stations, favorites, boards, comments, votes] = await Promise.all([
     query("SELECT id, name, email, password_hash, role, created_at FROM users ORDER BY id ASC"),
     query("SELECT * FROM stations ORDER BY sort_order ASC, id ASC"),
     query(
@@ -349,20 +592,39 @@ app.post("/api/admin/backup/full-encrypted", requireAdmin, async (req, res) => {
        JOIN users u ON u.id = f.user_id
        ORDER BY u.email ASC, f.station_id ASC`
     ),
-    query("SELECT * FROM boards ORDER BY sort_order ASC, slug ASC")
+    query("SELECT * FROM boards ORDER BY sort_order ASC, slug ASC"),
+    query(
+      `SELECT u.email AS user_email, c.station_id, c.content, c.created_at
+       FROM comments c
+       JOIN users u ON u.id = c.user_id
+       ORDER BY u.email ASC, c.id ASC`
+    ),
+    query(
+      `SELECT u.email AS user_email, v.station_id, v.created_at
+       FROM votes v
+       JOIN users u ON u.id = v.user_id
+       ORDER BY u.email ASC, v.station_id ASC`
+    )
   ]);
   const exportedAt = new Date().toISOString();
   const payload = {
     format: fullBackupFormat,
     version: fullBackupVersion,
     exportedAt,
-    tables: { users, stations, favorites, boards }
+    tables: { users, stations, favorites, boards, comments, votes }
   };
   const backup = await encryptBackup(payload, passphrase);
   res.json({
     backup,
     exportedAt,
-    counts: { users: users.length, stations: stations.length, favorites: favorites.length, boards: boards.length }
+    counts: {
+      users: users.length,
+      stations: stations.length,
+      favorites: favorites.length,
+      boards: boards.length,
+      comments: comments.length,
+      votes: votes.length
+    }
   });
 });
 
@@ -509,6 +771,7 @@ process.on("SIGINT", async () => {
 
 async function bootstrap() {
   await ensureBoards();
+  await ensureCommunityTables();
   await ensureStationColumns();
   app.listen(port, () => {
     console.log(`API server listening on http://localhost:${port}`);
@@ -605,6 +868,49 @@ async function ensureStationColumns() {
   if (!existing.has("model_links")) {
     await query("ALTER TABLE stations ADD COLUMN model_links JSON NULL AFTER models");
   }
+}
+
+async function ensureCommunityTables() {
+  await query(
+    `CREATE TABLE IF NOT EXISTS comments (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      station_id VARCHAR(80) NOT NULL,
+      user_id INT UNSIGNED NOT NULL,
+      content VARCHAR(1000) NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY comments_station_idx (station_id),
+      CONSTRAINT comments_station_fk FOREIGN KEY (station_id) REFERENCES stations (id) ON DELETE CASCADE,
+      CONSTRAINT comments_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS votes (
+      user_id INT UNSIGNED NOT NULL,
+      station_id VARCHAR(80) NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, station_id),
+      CONSTRAINT votes_user_fk FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+      CONSTRAINT votes_station_fk FOREIGN KEY (station_id) REFERENCES stations (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
+  await query(
+    `CREATE TABLE IF NOT EXISTS submissions (
+      id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+      name VARCHAR(160) NOT NULL,
+      url VARCHAR(500) NOT NULL,
+      tagline VARCHAR(255) NOT NULL DEFAULT '',
+      category VARCHAR(80) NOT NULL DEFAULT '未分类',
+      board_slug VARCHAR(60) NOT NULL DEFAULT 'official',
+      contact VARCHAR(160) NOT NULL DEFAULT '',
+      status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME NULL,
+      PRIMARY KEY (id),
+      KEY submissions_status_idx (status),
+      CONSTRAINT submissions_board_fk FOREIGN KEY (board_slug) REFERENCES boards (slug) ON DELETE RESTRICT
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+  );
 }
 
 async function initializeSortOrder() {
@@ -791,6 +1097,8 @@ function toStation(row) {
     featured: Boolean(row.featured),
     sortOrder: Number(row.sort_order || 0),
     clickCount: Number(row.click_count || 0),
+    votes: Number(row.vote_count || 0),
+    createdAt: formatDate(row.created_at),
     supportsCheckin: Boolean(row.supports_checkin),
     checkinQuota: row.checkin_quota || "",
     score: Number(row.score),
@@ -858,6 +1166,45 @@ async function upsertBoard(board, execute = query) {
        kind = VALUES(kind), sort_order = VALUES(sort_order), enabled = VALUES(enabled)`,
     { ...board, enabled: board.enabled ? 1 : 0 }
   );
+}
+
+function toComment(row) {
+  return {
+    id: Number(row.id),
+    content: row.content,
+    createdAt: formatDate(row.created_at),
+    userId: Number(row.user_id),
+    userName: row.user_name
+  };
+}
+
+function toSubmission(row) {
+  return {
+    id: Number(row.id),
+    name: row.name,
+    url: row.url,
+    tagline: row.tagline || "",
+    category: row.category,
+    boardSlug: row.board_slug,
+    contact: row.contact || "",
+    status: row.status,
+    createdAt: formatDate(row.created_at),
+    reviewedAt: formatDate(row.reviewed_at)
+  };
+}
+
+function normalizeSubmission(input) {
+  const submission = {
+    name: String(input?.name || "").trim().slice(0, 160),
+    url: normalizeExternalUrl(input?.url),
+    tagline: String(input?.tagline || "").trim().slice(0, 255),
+    category: String(input?.category || "未分类").trim().slice(0, 80) || "未分类",
+    boardSlug: String(input?.boardSlug || input?.board_slug || "official").trim().toLowerCase(),
+    contact: String(input?.contact || "").trim().slice(0, 160)
+  };
+  if (!submission.name) throw new Error("站点名称不能为空");
+  if (!submission.url) throw new Error("站点链接无效，需要 http(s) 地址");
+  return submission;
 }
 
 function toStationStatus(row) {
@@ -1155,12 +1502,57 @@ function normalizeFullBackup(payload) {
     return favorite;
   });
 
+  // comments/votes 是 v1 备份的可选表，旧备份缺失时按空处理。
+  let commentRecords = [];
+  if (payload.tables.comments !== undefined) {
+    if (!Array.isArray(payload.tables.comments)) throw new Error("全量备份中的评论列表无效");
+    if (payload.tables.comments.length > 20000) throw new Error("全量备份中的评论数量超过限制");
+    commentRecords = payload.tables.comments.map((row, index) => {
+      const comment = {
+        userEmail: String(row?.user_email || "").trim().toLowerCase(),
+        stationId: String(row?.station_id || "").trim(),
+        content: String(row?.content || "").trim().slice(0, 1000),
+        createdAt: parseBackupDate(row?.created_at, new Date())
+      };
+      if (!emailSet.has(comment.userEmail) || !stationIdSet.has(comment.stationId) || !comment.content) {
+        throw new Error(`全量备份中的第 ${index + 1} 条评论无效`);
+      }
+      return comment;
+    });
+  }
+
+  let voteRecords = [];
+  if (payload.tables.votes !== undefined) {
+    if (!Array.isArray(payload.tables.votes)) throw new Error("全量备份中的点赞列表无效");
+    if (payload.tables.votes.length > 50000) throw new Error("全量备份中的点赞数量超过限制");
+    voteRecords = payload.tables.votes.map((row, index) => {
+      const vote = {
+        userEmail: String(row?.user_email || "").trim().toLowerCase(),
+        stationId: String(row?.station_id || "").trim(),
+        createdAt: parseBackupDate(row?.created_at, new Date())
+      };
+      if (!emailSet.has(vote.userEmail) || !stationIdSet.has(vote.stationId)) {
+        throw new Error(`全量备份中的第 ${index + 1} 条点赞关系无效`);
+      }
+      return vote;
+    });
+  }
+
   return {
     users,
     boards,
     stationRecords,
     favorites,
-    counts: { users: users.length, boards: boards.length, stations: stationRecords.length, favorites: favorites.length }
+    comments: commentRecords,
+    votes: voteRecords,
+    counts: {
+      users: users.length,
+      boards: boards.length,
+      stations: stationRecords.length,
+      favorites: favorites.length,
+      comments: commentRecords.length,
+      votes: voteRecords.length
+    }
   };
 }
 
@@ -1196,6 +1588,18 @@ async function restoreFullBackup(connection, backup) {
        WHERE u.email = ?`,
       [user.email]
     );
+    await connection.execute(
+      `DELETE c FROM comments c
+       JOIN users u ON u.id = c.user_id
+       WHERE u.email = ?`,
+      [user.email]
+    );
+    await connection.execute(
+      `DELETE v FROM votes v
+       JOIN users u ON u.id = v.user_id
+       WHERE u.email = ?`,
+      [user.email]
+    );
   }
   for (const favorite of backup.favorites) {
     await connection.execute(
@@ -1203,6 +1607,20 @@ async function restoreFullBackup(connection, backup) {
        SELECT id, ?, ? FROM users WHERE email = ?
        ON DUPLICATE KEY UPDATE created_at = VALUES(created_at)`,
       [favorite.stationId, favorite.createdAt, favorite.userEmail]
+    );
+  }
+  for (const comment of backup.comments || []) {
+    await connection.execute(
+      `INSERT INTO comments (station_id, user_id, content, created_at)
+       SELECT ?, id, ?, ? FROM users WHERE email = ?`,
+      [comment.stationId, comment.content, comment.createdAt, comment.userEmail]
+    );
+  }
+  for (const vote of backup.votes || []) {
+    await connection.execute(
+      `INSERT IGNORE INTO votes (user_id, station_id, created_at)
+       SELECT id, ?, ? FROM users WHERE email = ?`,
+      [vote.stationId, vote.createdAt, vote.userEmail]
     );
   }
 
