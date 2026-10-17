@@ -1,0 +1,511 @@
+/* ===== App shell（顶栏 + 侧栏 + 移动抽屉）===== */
+
+.app-shell {
+  --shell-header-height: 56px;
+  --sidebar-width-expanded: 220px;
+  --sidebar-width-collapsed: 56px;
+  --sidebar-width: var(--sidebar-width-expanded);
+  --shell-transition: 200ms ease;
+  min-height: 100vh;
+}
+
+.app-shell[data-sidebar="collapsed"] {
+  --sidebar-width: var(--sidebar-width-collapsed);
+}
+
+.app-shell[data-shell="public"] {
+  --sidebar-width: 0px;
+}
+
+/* ---- 顶栏 ---- */
+
+.app-header {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 50;
+  height: var(--shell-header-height);
+  border-bottom: 1px solid var(--outline);
+  background: var(--topbar-bg);
+  backdrop-filter: blur(16px);
+}
+
+.app-header-inner {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 0 8px;
+}
+
+.app-header-left,
+.app-header-right {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.app-header-left {
+  gap: 6px;
+  flex: 1 1 auto;
+}
+
+.app-header-right {
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.shell-icon-button,
+.account-trigger,
+.shell-login-button,
+.drawer-close {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-md);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.shell-icon-button {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.shell-icon-button:hover {
+  background: var(--secondary-soft);
+  color: var(--primary);
+}
+
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font-weight: 800;
+  min-width: 0;
+}
+
+.app-brand .brand-mark {
+  flex: 0 0 auto;
+}
+
+.app-brand-text {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-login-button {
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-color: var(--outline);
+  background: var(--surface-lowest);
+  color: var(--primary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shell-login-button:hover {
+  background: var(--secondary-soft);
+}
+
+/* 桌面显示折叠按钮，手机显示抽屉按钮 */
+.drawer-toggle {
+  display: none;
+}
+
+@media (max-width: 800px) {
+  .sidebar-toggle {
+    display: none;
+  }
+
+  .drawer-toggle {
+    display: inline-flex;
+  }
+}
+
+/* ---- 账号菜单 ---- */
+
+.account-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.account-trigger {
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px 0 4px;
+}
+
+.account-trigger:hover {
+  background: var(--secondary-soft);
+}
+
+.account-avatar {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.account-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-role {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--secondary-soft);
+  color: var(--primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.account-chevron {
+  flex: 0 0 auto;
+  color: var(--outline-strong);
+  transition: transform 160ms ease;
+}
+
+.account-trigger[aria-expanded="true"] .account-chevron {
+  transform: rotate(180deg);
+}
+
+.account-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 248px;
+  padding: 8px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-lowest);
+  box-shadow: var(--shadow-md);
+}
+
+.account-dropdown-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.account-dropdown-header strong {
+  color: var(--text);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-dropdown-header span {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-dropdown-header small {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--secondary-soft);
+  color: var(--primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+.account-dropdown-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-align: left;
+}
+
+.account-dropdown-action:hover {
+  background: var(--surface-low);
+  color: var(--text);
+}
+
+.account-dropdown-action.danger {
+  color: #b91c1c;
+}
+
+:root[data-theme="dark"] .account-dropdown-action.danger {
+  color: #f87171;
+}
+
+/* ---- 侧栏 ---- */
+
+.app-sidebar {
+  position: fixed;
+  top: var(--shell-header-height);
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  width: var(--sidebar-width);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--outline);
+  background: var(--surface-lowest);
+  transition: width var(--shell-transition);
+}
+
+.app-sidebar-nav {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.sidebar-nav-item {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+  overflow: hidden;
+}
+
+.sidebar-nav-item svg {
+  flex: 0 0 auto;
+}
+
+.sidebar-nav-item:hover {
+  background: var(--surface-low);
+  color: var(--text);
+}
+
+.sidebar-nav-item.active {
+  background: var(--secondary-soft);
+  color: var(--primary);
+}
+
+.sidebar-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  opacity: 1;
+  visibility: visible;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 150ms ease;
+}
+
+.sidebar-nav-count {
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--surface-low);
+  color: var(--primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  text-align: center;
+  transition: opacity 150ms ease;
+}
+
+.app-shell[data-sidebar="collapsed"] .sidebar-nav-label,
+.app-shell[data-sidebar="collapsed"] .sidebar-nav-count {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ---- 主内容区 ---- */
+
+.app-main {
+  margin-left: var(--sidebar-width);
+  padding-top: var(--shell-header-height);
+  transition: margin-left var(--shell-transition);
+}
+
+/* 公开页（登录 / OAuth 回调）无侧栏 */
+.app-shell.public-shell .app-main {
+  margin-left: 0;
+}
+
+.app-main-inner {
+  width: min(1280px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 32px 0 88px;
+}
+
+/* 侧栏内的 main-layout / topbar-inner 类仍会带自己的宽度与上边距，这里统一去掉 */
+.app-main .main-layout {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---- 移动抽屉（≤800px）---- */
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  border: 0;
+  padding: 0;
+  background: rgba(17, 24, 39, 0.48);
+  backdrop-filter: blur(2px);
+}
+
+.mobile-drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 56;
+  width: 240px;
+  max-width: calc(100vw - 64px);
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--outline);
+  background: var(--surface-lowest);
+  box-shadow: var(--shadow-md);
+  transform: translateX(-100%);
+  transition: transform var(--shell-transition);
+}
+
+.sidebar-open .mobile-drawer {
+  transform: translateX(0);
+}
+
+.mobile-drawer-header {
+  height: var(--shell-header-height);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.mobile-drawer-nav {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 8px;
+  overflow-y: auto;
+}
+
+.drawer-close {
+  width: 36px;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+}
+
+.drawer-close:hover {
+  background: var(--surface-low);
+  color: var(--text);
+}
+
+@media (max-width: 800px) {
+  .app-sidebar {
+    display: none;
+  }
+
+  .app-main {
+    margin-left: 0;
+  }
+
+  /* 登录/回调页不显示侧栏时，顶栏外仍是公开布局 */
+  .app-shell.public-shell .app-main {
+    margin-left: 0;
+  }
+  .app-main-inner {
+    width: min(100% - 24px, 1280px);
+    padding-top: 20px;
+  }
+
+  .app-header-inner {
+    padding-right: 12px;
+  }
+
+  .app-brand-text,
+  .account-name {
+    display: none;
+  }
+
+  .account-trigger {
+    padding: 0 4px;
+  }
+}
+
+@media (min-width: 801px) {
+  .sidebar-backdrop,
+  .mobile-drawer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar,
+  .app-main,
+  .sidebar-nav-label,
+  .sidebar-nav-count,
+  .mobile-drawer,
+  .account-chevron {
+    transition: none;
+  }
+}
+
+/* 置顶浮层避开顶栏高度 */
+.toast {
+  z-index: 70;
+}

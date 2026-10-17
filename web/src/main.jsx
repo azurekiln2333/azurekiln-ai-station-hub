@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Bookmark,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Code2,
   Copy,
@@ -32,10 +33,12 @@ import {
   Moon,
   MousePointerClick,
   Network,
+  PanelLeft,
   Plus,
   Search,
   Send,
   ServerCog,
+  Compass,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -52,6 +55,7 @@ import {
 } from "lucide-react";
 import { api, clearSession, getStoredSession, storeSession } from "./api";
 import "./styles.css";
+import "./shell.css";
 
 const iconMap = {
   ServerCog,
@@ -137,6 +141,15 @@ function App() {
   const [compareIds, setCompareIds] = useState([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("azurekiln:sidebar") === "collapsed";
+    } catch {
+      return false;
+    }
+  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const sidebarToggleRef = useRef(null);
   const [theme, setTheme] = useState(() => {
     const stored = localStorage.getItem("azurekiln:theme");
     if (stored === "dark" || stored === "light") return stored;
@@ -174,6 +187,32 @@ function App() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("azurekiln:theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("azurekiln:sidebar", sidebarCollapsed ? "collapsed" : "expanded");
+    } catch {
+      /* 仅 UI 偏好，存储不可用时忽略 */
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [view]);
+
+  const isPublicShell = view === "login" || view === "oauth-callback";
+
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        setDrawerOpen(false);
+        sidebarToggleRef.current?.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [drawerOpen]);
 
   useEffect(() => {
     function syncFromHash() {
@@ -756,126 +795,163 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${isPublicShell ? " public-shell" : ""}${drawerOpen ? " sidebar-open" : ""}`}
+      data-sidebar={sidebarCollapsed ? "collapsed" : "expanded"}
+      data-shell={isPublicShell ? "public" : "app"}
+    >
       <Header
         view={view}
         setView={setViewWithHash}
         user={user}
         logout={logout}
-        favoriteCount={favorites.length}
         theme={theme}
         onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+        collapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed((current) => !current)}
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => setDrawerOpen((current) => !current)}
+        sidebarToggleRef={sidebarToggleRef}
+        showSidebarToggle={!isPublicShell}
       />
-      <main className="main-layout">
-        {apiError && <ApiNotice message={apiError} onRetry={refreshStations} />}
-        {loading && <div className="loading-card">正在加载站点...</div>}
-        {!loading && !apiError && view === "explore" && (
-          <ExploreView
-            activeTags={activeTags}
-            allTags={allTags}
-            boards={boards}
-            activeBoard={activeBoard}
-            categories={categories}
-            category={category}
-            favoriteIds={favoriteIds}
-            filteredStations={filteredStations}
-            query={query}
-            recentStations={recentStations}
-            stations={stations}
-            probeInfo={probeInfo}
-            statusRefreshing={statusRefreshing}
-            checkingStationIds={checkingStationIds}
-            userVotes={userVotes}
-            setActiveTags={setActiveTags}
-            setActiveBoard={setActiveBoardWithHash}
-            setCategory={setCategory}
-            setQuery={setQuery}
-            toggleFavorite={toggleFavorite}
-            toggleTag={toggleTag}
-            toggleVote={toggleVote}
-            openDetail={openDetail}
-            directLaunch={directLaunch}
-            copyEndpoint={copyEndpoint}
-            refreshStationStatuses={refreshStationStatuses}
-            refreshStationStatus={refreshStationStatus}
-            onSubmitStation={() => setSubmissionOpen(true)}
+      {!isPublicShell && (
+        <AppSidebar view={view} setView={setViewWithHash} user={user} favoriteCount={favorites.length} />
+      )}
+      {!isPublicShell && drawerOpen && (
+        <>
+          <button
+            type="button"
+            className="sidebar-backdrop"
+            aria-label="关闭导航"
+            onClick={() => {
+              setDrawerOpen(false);
+              sidebarToggleRef.current?.focus();
+            }}
           />
-        )}
-        {!loading && !apiError && view === "detail" && selectedStation && (
-          <DetailView
-            station={selectedStation}
-            user={user}
-            notify={showToast}
-            isFavorite={favoriteIds.includes(selectedStation.id)}
-            isVoted={userVotes.includes(selectedStation.id)}
-            inCompare={compareIds.includes(selectedStation.id)}
-            onBack={() => setViewWithHash("explore")}
-            onFavorite={() => toggleFavorite(selectedStation.id)}
-            onVote={() => toggleVote(selectedStation.id)}
-            onShare={() => shareStation(selectedStation)}
-            onCompare={() => toggleCompare(selectedStation.id)}
-            onRequireLogin={() => setViewWithHash("login")}
-            directLaunch={directLaunch}
-            isCheckingLatency={checkingStationIds.includes(selectedStation.id)}
-            onRefreshLatency={() => refreshStationStatus(selectedStation.id)}
-            related={stations
-              .filter(
-                (station) =>
-                  station.id !== selectedStation.id &&
-                  station.boardSlug === selectedStation.boardSlug &&
-                  station.category === selectedStation.category
-              )
-              .slice(0, 3)}
-            openDetail={openDetail}
-          />
-        )}
-        {!loading && !apiError && view === "favorites" && (
-          <FavoritesView
-            user={user}
-            favoriteStations={favorites}
-            recentStations={recentStations}
-            openDetail={openDetail}
-            directLaunch={directLaunch}
-            toggleFavorite={toggleFavorite}
-            toggleVote={toggleVote}
-            userVotes={userVotes}
+          <MobileDrawer
+            view={view}
             setView={setViewWithHash}
-            checkingStationIds={checkingStationIds}
-            refreshStationStatus={refreshStationStatus}
-            copyEndpoint={copyEndpoint}
-          />
-        )}
-        {view === "login" && (
-          <LoginView login={login} register={register} startOAuthLogin={startOAuthLogin} setView={setViewWithHash} />
-        )}
-        {view === "oauth-callback" && <OAuthCallbackView />}
-        {!loading && !apiError && view === "admin" && (
-          <AdminView
             user={user}
-            stations={stations}
-            boards={boards}
-            saveStation={saveStation}
-            deleteStation={deleteStation}
-            saveBoard={saveBoard}
-            deleteBoard={deleteBoard}
-            reorderStations={reorderStations}
-            exportConfiguration={exportConfiguration}
-            exportSqlConfiguration={exportSqlConfiguration}
-            exportEncryptedConfiguration={exportEncryptedConfiguration}
-            importConfiguration={importConfiguration}
-            importEncryptedConfiguration={importEncryptedConfiguration}
-            notify={showToast}
-            refreshStationStatuses={refreshStationStatuses}
-            statusRefreshing={statusRefreshing}
-            probeInfo={probeInfo}
-            setView={setViewWithHash}
-            adminSubmissions={adminSubmissions}
-            reviewSubmission={reviewSubmission}
+            favoriteCount={favorites.length}
+            onClose={() => {
+              setDrawerOpen(false);
+              sidebarToggleRef.current?.focus();
+            }}
           />
-        )}
+        </>
+      )}
+      <main className="app-main">
+        <div className="app-main-inner">
+          <div className="main-layout">
+            {apiError && <ApiNotice message={apiError} onRetry={refreshStations} />}
+            {loading && <div className="loading-card">正在加载站点...</div>}
+            {!loading && !apiError && view === "explore" && (
+              <ExploreView
+                activeTags={activeTags}
+                allTags={allTags}
+                boards={boards}
+                activeBoard={activeBoard}
+                categories={categories}
+                category={category}
+                favoriteIds={favoriteIds}
+                filteredStations={filteredStations}
+                query={query}
+                recentStations={recentStations}
+                stations={stations}
+                probeInfo={probeInfo}
+                statusRefreshing={statusRefreshing}
+                checkingStationIds={checkingStationIds}
+                userVotes={userVotes}
+                setActiveTags={setActiveTags}
+                setActiveBoard={setActiveBoardWithHash}
+                setCategory={setCategory}
+                setQuery={setQuery}
+                toggleFavorite={toggleFavorite}
+                toggleTag={toggleTag}
+                toggleVote={toggleVote}
+                openDetail={openDetail}
+                directLaunch={directLaunch}
+                copyEndpoint={copyEndpoint}
+                refreshStationStatuses={refreshStationStatuses}
+                refreshStationStatus={refreshStationStatus}
+                onSubmitStation={() => setSubmissionOpen(true)}
+              />
+            )}
+            {!loading && !apiError && view === "detail" && selectedStation && (
+              <DetailView
+                station={selectedStation}
+                user={user}
+                notify={showToast}
+                isFavorite={favoriteIds.includes(selectedStation.id)}
+                isVoted={userVotes.includes(selectedStation.id)}
+                inCompare={compareIds.includes(selectedStation.id)}
+                onBack={() => setViewWithHash("explore")}
+                onFavorite={() => toggleFavorite(selectedStation.id)}
+                onVote={() => toggleVote(selectedStation.id)}
+                onShare={() => shareStation(selectedStation)}
+                onCompare={() => toggleCompare(selectedStation.id)}
+                onRequireLogin={() => setViewWithHash("login")}
+                directLaunch={directLaunch}
+                isCheckingLatency={checkingStationIds.includes(selectedStation.id)}
+                onRefreshLatency={() => refreshStationStatus(selectedStation.id)}
+                related={stations
+                  .filter(
+                    (station) =>
+                      station.id !== selectedStation.id &&
+                      station.boardSlug === selectedStation.boardSlug &&
+                      station.category === selectedStation.category
+                  )
+                  .slice(0, 3)}
+                openDetail={openDetail}
+              />
+            )}
+            {!loading && !apiError && view === "favorites" && (
+              <FavoritesView
+                user={user}
+                favoriteStations={favorites}
+                recentStations={recentStations}
+                openDetail={openDetail}
+                directLaunch={directLaunch}
+                toggleFavorite={toggleFavorite}
+                toggleVote={toggleVote}
+                userVotes={userVotes}
+                setView={setViewWithHash}
+                checkingStationIds={checkingStationIds}
+                refreshStationStatus={refreshStationStatus}
+                copyEndpoint={copyEndpoint}
+              />
+            )}
+            {view === "login" && (
+              <LoginView login={login} register={register} startOAuthLogin={startOAuthLogin} setView={setViewWithHash} />
+            )}
+            {view === "oauth-callback" && <OAuthCallbackView />}
+            {!loading && !apiError && view === "admin" && (
+              <AdminView
+                user={user}
+                stations={stations}
+                boards={boards}
+                saveStation={saveStation}
+                deleteStation={deleteStation}
+                saveBoard={saveBoard}
+                deleteBoard={deleteBoard}
+                reorderStations={reorderStations}
+                exportConfiguration={exportConfiguration}
+                exportSqlConfiguration={exportSqlConfiguration}
+                exportEncryptedConfiguration={exportEncryptedConfiguration}
+                importConfiguration={importConfiguration}
+                importEncryptedConfiguration={importEncryptedConfiguration}
+                notify={showToast}
+                refreshStationStatuses={refreshStationStatuses}
+                statusRefreshing={statusRefreshing}
+                probeInfo={probeInfo}
+                setView={setViewWithHash}
+                adminSubmissions={adminSubmissions}
+                reviewSubmission={reviewSubmission}
+              />
+            )}
+          </div>
+        </div>
       </main>
-      <MobileNav view={view} setView={setViewWithHash} favoriteCount={favorites.length} isAdmin={user?.role === "admin"} />
-      <Footer />
       {compareIds.length > 0 && (
         <CompareTray
           stations={compareIds.map((id) => stations.find((station) => station.id === id)).filter(Boolean)}
@@ -904,30 +980,59 @@ function App() {
   );
 }
 
-function Header({ view, setView, user, logout, favoriteCount, theme, onToggleTheme }) {
+function Header({
+  view,
+  setView,
+  user,
+  logout,
+  theme,
+  onToggleTheme,
+  collapsed,
+  onToggleSidebar,
+  drawerOpen,
+  onToggleDrawer,
+  sidebarToggleRef,
+  showSidebarToggle
+}) {
+  const toggleLabel = collapsed ? "展开侧栏" : "折叠侧栏";
   return (
-    <header className="topbar">
-      <div className="topbar-inner">
-        <button className="brand-button" onClick={() => setView("explore")} aria-label="返回首页">
-          <span className="brand-mark">AK</span>
-          <span className="brand-text">AzureKiln AI Hub</span>
-        </button>
-        <nav className="desktop-nav" aria-label="主导航">
-          <NavButton active={view === "explore"} onClick={() => setView("explore")}>
-            探索站点
-          </NavButton>
-          <NavButton active={view === "favorites"} onClick={() => setView("favorites")}>
-            我的收藏 <span className="nav-count">{favoriteCount}</span>
-          </NavButton>
-          {user?.role === "admin" && (
-            <NavButton active={view === "admin"} onClick={() => setView("admin")}>
-              管理后台
-            </NavButton>
+    <header className="app-header">
+      <div className="app-header-inner">
+        <div className="app-header-left">
+          {showSidebarToggle && (
+            <>
+              <button
+                type="button"
+                ref={sidebarToggleRef}
+                className="shell-icon-button sidebar-toggle"
+                onClick={onToggleSidebar}
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+                title={toggleLabel}
+              >
+                <PanelLeft size={18} />
+              </button>
+              <button
+                type="button"
+                className="shell-icon-button drawer-toggle"
+                onClick={onToggleDrawer}
+                aria-label={drawerOpen ? "关闭导航" : "打开导航"}
+                aria-expanded={drawerOpen}
+                title={drawerOpen ? "关闭导航" : "打开导航"}
+              >
+                {drawerOpen ? <X size={18} /> : <PanelLeft size={18} />}
+              </button>
+            </>
           )}
-        </nav>
-        <div className="header-actions">
+          <button type="button" className="app-brand" onClick={() => setView("explore")} aria-label="返回首页">
+            <span className="brand-mark">AK</span>
+            <span className="app-brand-text">AzureKiln AI Hub</span>
+          </button>
+        </div>
+        <div className="app-header-right">
           <button
-            className="icon-button"
+            type="button"
+            className="shell-icon-button"
             onClick={onToggleTheme}
             aria-label={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
             title={theme === "dark" ? "切换到浅色模式" : "切换到深色模式"}
@@ -935,20 +1040,11 @@ function Header({ view, setView, user, logout, favoriteCount, theme, onToggleThe
             {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
           </button>
           {user ? (
-            <>
-              <button className="user-pill" onClick={() => setView(user.role === "admin" ? "admin" : "favorites")}>
-                <UserCircle size={18} />
-                <span>{user.name}</span>
-                {user.role === "admin" && <small>ADMIN</small>}
-              </button>
-              <button className="icon-button" onClick={logout} aria-label="退出登录" title="退出登录">
-                <LogOut size={18} />
-              </button>
-            </>
+            <AccountMenu user={user} logout={logout} />
           ) : (
-            <button className="primary-button compact" onClick={() => setView("login")}>
-              <LogIn size={18} />
-              登录
+            <button type="button" className="shell-login-button" onClick={() => setView("login")}>
+              <LogIn size={16} />
+              <span>登录</span>
             </button>
           )}
         </div>
@@ -957,11 +1053,147 @@ function Header({ view, setView, user, logout, favoriteCount, theme, onToggleThe
   );
 }
 
-function NavButton({ active, children, onClick }) {
+function getInitials(name) {
+  const value = String(name || "").trim();
+  if (!value) return "AK";
+  return value.slice(0, 1).toUpperCase();
+}
+
+function AccountMenu({ user, logout }) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef(null);
+  const triggerRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function handlePointerDown(event) {
+      if (!containerRef.current?.contains(event.target)) setOpen(false);
+    }
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  const roleLabel = user.role === "admin" ? "管理员" : "普通用户";
+
   return (
-    <button className={`nav-link ${active ? "active" : ""}`} onClick={onClick}>
-      {children}
-    </button>
+    <div className="account-menu" ref={containerRef}>
+      <button
+        type="button"
+        ref={triggerRef}
+        className="account-trigger"
+        onClick={() => setOpen((current) => !current)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`账号菜单：${user.name || "用户"}`}
+        title={user.name || "账号"}
+      >
+        <span className="account-avatar" aria-hidden="true">
+          {getInitials(user.name)}
+        </span>
+        <span className="account-name">
+          <span className="account-name-text">{user.name}</span>
+          {user.role === "admin" && <span className="account-role">ADMIN</span>}
+        </span>
+        <ChevronDown size={16} className="account-chevron" />
+      </button>
+      {open && (
+        <div className="account-dropdown" role="menu" aria-label="账号菜单">
+          <div className="account-dropdown-header">
+            <strong>{user.name}</strong>
+            {user.email && <span>{user.email}</span>}
+            <small>{user.role === "admin" ? "ADMIN" : "USER"}</small>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className="account-dropdown-action danger"
+            onClick={() => {
+              setOpen(false);
+              logout();
+            }}
+          >
+            <LogOut size={16} />
+            退出登录
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SidebarNav({ view, setView, user, favoriteCount }) {
+  const items = [
+    { key: "explore", label: "探索站点", icon: Compass, count: null },
+    { key: "favorites", label: "我的收藏", icon: Bookmark, count: favoriteCount }
+  ];
+  if (user?.role === "admin") {
+    items.push({ key: "admin", label: "管理后台", icon: LayoutDashboard, count: null });
+  }
+  return (
+    <>
+      {items.map((item) => {
+        const Icon = item.icon;
+        const active = view === item.key;
+        return (
+          <button
+            key={item.key}
+            type="button"
+            className={`sidebar-nav-item ${active ? "active" : ""}`}
+            onClick={() => setView(item.key)}
+            title={item.label}
+            aria-current={active ? "page" : undefined}
+          >
+            <Icon size={18} />
+            <span className="sidebar-nav-label">{item.label}</span>
+            {item.count > 0 && <span className="sidebar-nav-count">{item.count}</span>}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+function AppSidebar({ view, setView, user, favoriteCount }) {
+  return (
+    <aside className="app-sidebar" aria-label="主导航">
+      <nav className="app-sidebar-nav">
+        <SidebarNav view={view} setView={setView} user={user} favoriteCount={favoriteCount} />
+      </nav>
+    </aside>
+  );
+}
+
+function MobileDrawer({ view, setView, user, favoriteCount, onClose }) {
+  return (
+    <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label="站点导航">
+      <div className="mobile-drawer-header">
+        <span className="app-brand-text">导航</span>
+        <button type="button" className="drawer-close" onClick={onClose} aria-label="关闭导航">
+          <X size={18} />
+        </button>
+      </div>
+      <nav className="mobile-drawer-nav">
+        <SidebarNav
+          view={view}
+          setView={(target) => {
+            setView(target);
+            onClose();
+          }}
+          user={user}
+          favoriteCount={favoriteCount}
+        />
+      </nav>
+    </div>
   );
 }
 
@@ -2977,34 +3209,6 @@ function EmptyState({ title, action, onAction }) {
         {action}
       </button>
     </div>
-  );
-}
-
-function MobileNav({ view, setView, favoriteCount, isAdmin }) {
-  return (
-    <nav className="mobile-nav" aria-label="移动端导航">
-      <button className={view === "explore" ? "active" : ""} onClick={() => setView("explore")}>
-        <Search size={20} />
-        探索
-      </button>
-      <button className={view === "favorites" ? "active" : ""} onClick={() => setView("favorites")}>
-        <Bookmark size={20} />
-        收藏 {favoriteCount}
-      </button>
-      <button className={view === (isAdmin ? "admin" : "login") ? "active" : ""} onClick={() => setView(isAdmin ? "admin" : "login")}>
-        {isAdmin ? <LayoutDashboard size={20} /> : <UserCircle size={20} />}
-        {isAdmin ? "管理" : "账户"}
-      </button>
-    </nav>
-  );
-}
-
-function Footer() {
-  return (
-    <footer className="site-footer">
-      <span>AzureKiln AI Hub</span>
-      <p>用于发现、评估、收藏并直达 AI 站点的导航工作台。</p>
-    </footer>
   );
 }
 
