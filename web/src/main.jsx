@@ -25,7 +25,6 @@ import {
   Languages,
   LayoutDashboard,
   LayoutGrid,
-  ListFilter,
   LogIn,
   LogOut,
   MessageSquare,
@@ -42,7 +41,6 @@ import {
   Share2,
   ShieldCheck,
   Sparkles,
-  Star,
   Sun,
   TerminalSquare,
   ThumbsUp,
@@ -1305,16 +1303,10 @@ function ExploreView({
 
   return (
     <>
-      <section className="hero-section">
-        <div className="hero-copy">
-          <div className="eyebrow">
-            <Sparkles size={16} />
-            AI 导航与直达入口
-          </div>
-          <h1>统一发现、筛选、收藏和打开你的 AI 站点</h1>
-          <p>
-            数据来自 MySQL，按板块分组展示：中转站、官方入口等互不混杂。普通用户可以浏览、收藏和直达；管理员登录后可以维护板块和站点。
-          </p>
+      <section className="page-header">
+        <div className="page-header-copy">
+          <h1>探索站点</h1>
+          <p>按板块分组收录的 AI 站点，可直接打开、收藏、对比或投稿。</p>
         </div>
         <div className="hero-panel" id="status">
           <div className="metric-row">
@@ -1451,8 +1443,8 @@ function ExploreView({
         </section>
       )}
 
-      <section className="results-header">
-        <div>
+      <section className="page-header page-header-sub">
+        <div className="page-header-copy">
           <h2>站点目录</h2>
           <p>当前匹配 {filteredStations.length} 个站点</p>
         </div>
@@ -1461,10 +1453,6 @@ function ExploreView({
             <Plus size={16} />
             投稿收录
           </button>
-          <div className="view-tools">
-            <ListFilter size={18} />
-            <span>按综合评分排序</span>
-          </div>
         </div>
       </section>
 
@@ -1959,7 +1947,7 @@ function FavoritesView({
         <div className="auth-card">
           <UserCircle size={42} />
           <h1>登录后查看收藏列表</h1>
-          <p>收藏夹现在保存在 MySQL 的 favorites 表中，换浏览器也能跟随账号同步。</p>
+          <p>收藏保存在 MySQL 的 favorites 表中，跟随账号同步。</p>
           <button className="primary-button" onClick={() => setView("login")}>
             立即登录
             <LogIn size={18} />
@@ -1970,56 +1958,41 @@ function FavoritesView({
   }
 
   return (
-    <section className="favorites-layout">
-      <aside className="sidebar">
-        <h2>收藏夹</h2>
-        <button className="sidebar-item active">
-          <Bookmark size={18} />
-          全部收藏 <span>{favoriteStations.length}</span>
-        </button>
-        <button className="sidebar-item">
-          <History size={18} />
-          最近访问 <span>{recentStations.length}</span>
-        </button>
-        <button className="sidebar-item">
-          <Star size={18} />
-          高评分 <span>{favoriteStations.filter((station) => station.score >= 95).length}</span>
-        </button>
-      </aside>
-      <div className="favorites-main">
-        <div className="results-header">
-          <div>
-            <h1>我的收藏</h1>
-            <p>{user.email} 的常用站点列表</p>
-          </div>
+    <>
+      <section className="page-header">
+        <div className="page-header-copy">
+          <h1>我的收藏</h1>
+          <p>共 {favoriteStations.length} 个站点 · {user.email}</p>
+        </div>
+        <div className="results-actions">
           <button className="secondary-button" onClick={() => setView("explore")}>
             <LayoutGrid size={18} />
             继续探索
           </button>
         </div>
-        {favoriteStations.length === 0 ? (
-          <EmptyState title="还没有收藏站点" action="去探索" onAction={() => setView("explore")} />
-        ) : (
-          <div className="favorites-grid">
-            {favoriteStations.map((station) => (
-              <StationCard
-                key={station.id}
-                station={station}
-                isFavorite
-                isVoted={userVotes.includes(station.id)}
-                onFavorite={() => toggleFavorite(station.id)}
-                onVote={() => toggleVote(station.id)}
-                onOpen={() => openDetail(station.id)}
-                onLaunch={() => directLaunch(station)}
-                onCopyEndpoint={() => copyEndpoint(station)}
-                isCheckingLatency={checkingStationIds.includes(station.id)}
-                onRefreshLatency={() => refreshStationStatus(station.id)}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
+      </section>
+      {favoriteStations.length === 0 ? (
+        <EmptyState title="还没有收藏站点" action="去探索" onAction={() => setView("explore")} />
+      ) : (
+        <div className="favorites-grid">
+          {favoriteStations.map((station) => (
+            <StationCard
+              key={station.id}
+              station={station}
+              isFavorite
+              isVoted={userVotes.includes(station.id)}
+              onFavorite={() => toggleFavorite(station.id)}
+              onVote={() => toggleVote(station.id)}
+              onOpen={() => openDetail(station.id)}
+              onLaunch={() => directLaunch(station)}
+              onCopyEndpoint={() => copyEndpoint(station)}
+              isCheckingLatency={checkingStationIds.includes(station.id)}
+              onRefreshLatency={() => refreshStationStatus(station.id)}
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2264,68 +2237,75 @@ function AdminView({
 
   return (
     <section className="admin-layout">
-      <div className="results-header">
-        <div>
+      <section className="page-header">
+        <div className="page-header-copy">
           <h1>管理后台</h1>
-          <p>管理板块与站点，新增、编辑、删除。所有改动写入 MySQL。</p>
+          <p>管理板块与站点，所有改动写入 MySQL。</p>
         </div>
         <div className="admin-header-actions">
-          <input
-            ref={backupInputRef}
-            className="visually-hidden"
-            type="file"
-            accept="application/json,.json"
-            onChange={handleImport}
-          />
-          <input
-            ref={encryptedBackupInputRef}
-            className="visually-hidden"
-            type="file"
-            accept=".akhub,application/json"
-            onChange={handleEncryptedImportFile}
-          />
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => backupInputRef.current?.click()}
-            disabled={importing}
-          >
-            <Upload size={18} />
-            {importing ? "导入中..." : "导入配置"}
+          <button className="primary-button" onClick={() => setEditing(createEmptyStation())}>
+            <Plus size={18} />
+            新增站点
           </button>
-          <button className="secondary-button" type="button" onClick={handleExport} disabled={exporting}>
-            <Download size={18} />
-            {exporting ? "导出中..." : "导出 JSON"}
-          </button>
-          <button className="secondary-button" type="button" onClick={handleSqlExport} disabled={exporting}>
-            <DatabaseZap size={18} />
-            {exporting ? "导出中..." : "导出 SQL"}
-          </button>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => setEncryptedBackupRequest({ mode: "export" })}
-          >
-            <ShieldCheck size={18} />
-            全量加密导出
-          </button>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => encryptedBackupInputRef.current?.click()}
-          >
-            <Upload size={18} />
-            恢复加密备份
-          </button>
-          <button className="secondary-button" onClick={() => refreshStationStatuses(true)} disabled={statusRefreshing}>
-            {statusRefreshing ? "检测中..." : "立即检测延迟"}
-          </button>
-          <button className="secondary-button" onClick={() => setEditing(createEmptyStation())}>
-          <Plus size={18} />
-          新增站点
-          </button>
+          <div className="admin-header-secondary" role="group" aria-label="备份与检测">
+            <input
+              ref={backupInputRef}
+              className="visually-hidden"
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImport}
+            />
+            <input
+              ref={encryptedBackupInputRef}
+              className="visually-hidden"
+              type="file"
+              accept=".akhub,application/json"
+              onChange={handleEncryptedImportFile}
+            />
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              disabled={importing}
+            >
+              <Upload size={18} />
+              {importing ? "导入中..." : "导入配置"}
+            </button>
+            <button className="secondary-button" type="button" onClick={handleExport} disabled={exporting}>
+              <Download size={18} />
+              {exporting ? "导出中..." : "导出 JSON"}
+            </button>
+            <button className="secondary-button" type="button" onClick={handleSqlExport} disabled={exporting}>
+              <DatabaseZap size={18} />
+              {exporting ? "导出中..." : "导出 SQL"}
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setEncryptedBackupRequest({ mode: "export" })}
+            >
+              <ShieldCheck size={18} />
+              全量加密导出
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => encryptedBackupInputRef.current?.click()}
+            >
+              <Upload size={18} />
+              恢复加密备份
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => refreshStationStatuses(true)}
+              disabled={statusRefreshing}
+            >
+              {statusRefreshing ? "检测中..." : "立即检测延迟"}
+            </button>
+          </div>
         </div>
-      </div>
+      </section>
 
       {encryptedBackupRequest && (
         <EncryptedBackupDialog
@@ -2469,9 +2449,9 @@ function AdminView({
                 }}
                 onDragEnd={() => setDraggingStationId("")}
               >
-                <button className="drag-handle" type="button" aria-label="拖拽排序" title="拖拽排序">
+                <span className="drag-handle" aria-hidden="true" title="拖拽排序">
                   <GripVertical size={18} />
-                </button>
+                </span>
                 <div className="admin-row-main">
                   <strong>{station.name}</strong>
                   <span>{station.boardName || station.boardSlug} · {station.category} · {station.url}</span>
