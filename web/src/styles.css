@@ -18,10 +18,11 @@
   --warning: #b7791f;
   --shadow-sm: 0 2px 4px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 12px 24px rgba(15, 23, 42, 0.1);
-  --radius-xs: 4px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --radius: 0.5rem;
+  --radius-xs: calc(var(--radius) * 0.5);
+  --radius-sm: calc(var(--radius) * 0.75);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) * 1.5);
   --radius-full: 999px;
   --topbar-bg: rgba(255, 255, 255, 0.88);
   --page-gradient: linear-gradient(180deg, rgba(219, 225, 255, 0.42), rgba(247, 249, 251, 0) 340px);
@@ -205,7 +206,7 @@ a {
 .icon-button {
   min-height: 40px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   color: var(--text-muted);
 }
 
@@ -390,7 +391,7 @@ a {
   border: 1px solid var(--outline);
   background: var(--surface-low);
   color: var(--text-muted);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   font-weight: 700;
 }
 
@@ -426,7 +427,7 @@ a {
 
 .recent-list button {
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   background: var(--surface-lowest);
   color: var(--text-muted);
   padding: 8px 12px;
@@ -455,7 +456,7 @@ a {
   min-height: 40px;
   padding: 0 12px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   background: var(--surface-lowest);
   color: var(--text-muted);
   font-size: 14px;
@@ -512,7 +513,7 @@ a {
   align-items: center;
   gap: 5px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 4px 8px;
   background: var(--surface-lowest);
   color: #111827;
@@ -607,7 +608,7 @@ a {
   display: inline-grid;
   place-items: center;
   border: 1px solid var(--outline);
-  border-radius: 50%;
+  border-radius: var(--radius-md);
   background: var(--surface-lowest);
   color: var(--outline-strong);
 }
@@ -641,7 +642,7 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 5px 9px;
   background: #ecfdf5;
   color: var(--success);
@@ -950,7 +951,7 @@ a {
   display: grid;
   place-items: center;
   margin-bottom: 18px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: radial-gradient(circle at center, var(--surface-lowest) 58%, transparent 59%), conic-gradient(var(--primary) 0 92%, var(--surface-mid) 92% 100%);
   text-align: center;
 }
@@ -998,7 +999,7 @@ a {
 
 .pulse-chart span {
   flex: 1;
-  border-radius: var(--radius-full) var(--radius-full) 0 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: var(--primary-bright);
 }
 
@@ -1384,7 +1385,7 @@ a {
   max-height: calc(100vh - 40px);
   overflow: auto;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   padding: 22px;
   background: var(--surface-lowest);
   box-shadow: var(--shadow-md);
@@ -1726,7 +1727,7 @@ a {
   z-index: 40;
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   padding: 12px 16px;
   background: #1f2937;
   color: white;
@@ -1912,7 +1913,7 @@ a {
   align-items: center;
   gap: 5px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 4px 8px;
   background: var(--surface-lowest);
   color: var(--text-muted);
@@ -2121,7 +2122,7 @@ a {
   display: inline-grid;
   place-items: center;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
   background: var(--board-accent-soft);
   color: var(--board-accent);
   cursor: pointer;
@@ -2304,7 +2305,7 @@ a {
   gap: 5px;
   min-height: 30px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   background: var(--surface-low);
   color: var(--text);
@@ -2381,7 +2382,7 @@ a {
   display: inline-flex;
   align-items: center;
   min-height: 30px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   padding: 4px 10px;
   font-size: 12px;
   font-weight: 800;
