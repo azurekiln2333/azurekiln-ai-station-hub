@@ -147,7 +147,11 @@ function App() {
     }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // 桌面折叠按钮与手机抽屉按钮是两个元素（≤800px 时互相 display:none），
+  // 抽屉关闭后要把焦点还给当前可见的那个开关，所以各持一个 ref。
   const sidebarToggleRef = useRef(null);
+  const drawerToggleRef = useRef(null);
+  const focusSidebarToggle = () => (drawerToggleRef.current || sidebarToggleRef.current)?.focus();
   const [theme, setTheme] = useState(() => {
     const stored = localStorage.getItem("azurekiln:theme");
     if (stored === "dark" || stored === "light") return stored;
@@ -205,7 +209,7 @@ function App() {
     function handleKeyDown(event) {
       if (event.key === "Escape") {
         setDrawerOpen(false);
-        sidebarToggleRef.current?.focus();
+        focusSidebarToggle();
       }
     }
     document.addEventListener("keydown", handleKeyDown);
@@ -810,6 +814,7 @@ function App() {
         drawerOpen={drawerOpen}
         onToggleDrawer={() => setDrawerOpen((current) => !current)}
         sidebarToggleRef={sidebarToggleRef}
+        drawerToggleRef={drawerToggleRef}
         showSidebarToggle={!isPublicShell}
       />
       {!isPublicShell && (
@@ -823,7 +828,7 @@ function App() {
             aria-label="关闭导航"
             onClick={() => {
               setDrawerOpen(false);
-              sidebarToggleRef.current?.focus();
+              focusSidebarToggle();
             }}
           />
           <MobileDrawer
@@ -833,7 +838,7 @@ function App() {
             favoriteCount={favorites.length}
             onClose={() => {
               setDrawerOpen(false);
-              sidebarToggleRef.current?.focus();
+              focusSidebarToggle();
             }}
           />
         </>
@@ -990,6 +995,7 @@ function Header({
   drawerOpen,
   onToggleDrawer,
   sidebarToggleRef,
+  drawerToggleRef,
   showSidebarToggle
 }) {
   const toggleLabel = collapsed ? "展开侧栏" : "折叠侧栏";
@@ -1012,6 +1018,7 @@ function Header({
               </button>
               <button
                 type="button"
+                ref={drawerToggleRef}
                 className="shell-icon-button drawer-toggle"
                 onClick={onToggleDrawer}
                 aria-label={drawerOpen ? "关闭导航" : "打开导航"}
