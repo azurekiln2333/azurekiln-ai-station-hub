@@ -1,0 +1,31 @@
+{
+  "id": "newapi-ui-refresh",
+  "name": "newapi-ui-refresh",
+  "title": "NewAPI-style UI refresh",
+  "description": "Rework the web UI shell and pages after New API: 0.5rem radius scale, header with right-side account menu, animated collapsible sidebar, no duplicated titles/footers, colors unchanged",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "lichengyu",
+  "assignee": "lichengyu",
+  "createdAt": "2026-10-18",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "master",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "10-18-ui-shell-layout",
+    "10-18-ui-radius-tokens",
+    "10-18-ui-view-dedupe",
+    "10-18-ui-final-check"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
