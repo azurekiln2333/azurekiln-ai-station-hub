@@ -28,7 +28,7 @@
 
 - **A. 远程只读 API（推荐，R1 已确认可用）**
   ```powershell
-  cd D:\MyNewWebProjects\azurekiln-ai-hub
+  cd E:\MyNewProjects\WebProjects\azurekiln-ai-hub
   npm run dev:web                                 # http://localhost:5173，默认打到 localhost:13569
   $env:VITE_API_BASE="https://aihub.azurekiln.cn"; npm run dev:web   # 覆盖为远程 API
   ```

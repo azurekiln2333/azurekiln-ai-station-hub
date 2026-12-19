@@ -1,5 +1,5 @@
 # Developer identity (local only)
-.developer
+# .developer (tracked for single-dev cross-workspace migration)
 
 # Current task pointer (each dev works on different task)
 .current-task
